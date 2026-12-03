@@ -44,4 +44,8 @@ D'après results_max_batch.csv, le batch maximal en fp32 est 120. Donc on peut e
 ### Question 5 
 ref-synth  a pour débit de 124,9 images/s (min = 124,9, max = 124,9), tandis que ref-raw a pour débit 124,6 images/s (min = 124,6, max = 124,8). Donc on a une différence 0,3 image/s, on peut en déduire que les deux configurations tournent à la même vitesse. Cela s'explique par le fait qu'en fp32, le GPU met suffisamment de temps à calculer le forward et le backward pour que les 3 workers CPU aient le temps de lire les JPEG sur le SSD local, les décoder et les transférer de manière asynchrone. 
 
+## Exercice 2
 
+Je n'arrive pas à mettre les fichiers json sur https://ui.perfetto.dev. 
+
+## Exercice 3
