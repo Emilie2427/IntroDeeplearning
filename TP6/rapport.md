@@ -189,3 +189,51 @@ Il y a certains éléments qui ont une taille fixe comme les gradients accumulé
 
 La première époque est plus lente car les noyaux sont compilés et mis en cache, il y a aussi le démarrage des workers. 
 Sur la seconde époque (régime établi) : $\frac{103{,}7\text{ s}}{10{,}6\text{ s}} \approx \mathbf{9{,}78\times}$ plus rapide que ref-raw (soit près de $10\times$).Sur les 2 époques cumulées : train.py prend $61{,}8 + 10{,}6 = \mathbf{72{,}4\text{ s}}$, contre $2 \times 103{,}7 = \mathbf{207{,}4\text{ s}}$ pour ref-raw, soit un gain global de $\frac{207{,}4}{72{,}4} \approx \mathbf{2{,}86\times}$ sur l'ensemble des deux époques.
+
+## Exercice 4
+
+### Question 1
+
+transport utilisé est NET/Socket. </br>
+Durée : 877,7 ms </br>
+Débit algorithmique (algbw) : 0,12 Go/s </br>
+Débit par lien / bus (busbw) : 0,12 Go/s </br>
+Conversion en Gbit/s : 
+$$0{,}12\text{ Go/s} \times 8 = \mathbf{0{,}96\text{ Gbit/s}}$$
+il s'agit d'un lien Ethernet à 1 Gbit/s (réseau TCP/IP via socket ens18)
+
+### Question 2
+| Mesure (`tag` / étape) | `accum` / `bf16_hook` | Temps par pas | Débit global ($D$) | Accélération $S = D_2 / D_1$ | Efficacité $E = S / 2$ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **A. `check_dist` (all-reduce 102 Mo, 2 nœuds)** | — | `877,7 ms` *(all-reduce)* | `0,12 Go/s` (`0,96 Gbit/s`) | — | — |
+| **B. `l4-x1` (réf. 1 GPU)** | `1` / `False` | `137,8 ms` | `464,5 img/s` ($D_1$) | `1,00` *(réf.)* | `0,50` *(1 GPU)* |
+| **C. `l4-x2` (DDP 2 nœuds)** | `1` / `False` | `867,2 ms` | `147,6 img/s` ($D_2$) | $\frac{147{,}6}{464{,}5} \approx \mathbf{0{,}32}$ | $\frac{0{,}32}{2} \approx \mathbf{0{,}16}$ (`15,9 %`) |
+| **D. `l4-x2-bf16hook` (DDP + hook bf16)** | `1` / `True` | `464,1 ms` | `275,8 img/s` ($D_2$) | $\frac{275{,}8}{464{,}5} \approx \mathbf{0{,}59}$ | $\frac{0{,}59}{2} \approx \mathbf{0{,}30}$ (`29,7 %`) |
+| **E. `l4-x1-accum8` (réf. 1 GPU, accum. 8)** | `8` / `False` | `1 042,9 ms` | `490,9 img/s` ($D_1$) | `1,00` *(réf. accum. 8)* | `0,50` *(1 GPU)* |
+| **F. `l4-x2-accum8-bf16hook` (DDP, accum. 8 + hook bf16)** | `8` / `True` | `1 372,3 ms` | `746,2 img/s` ($D_2$) | $\frac{746{,}2}{490{,}9} \approx \mathbf{1{,}52}$ | $\frac{1{,}52}{2} \approx \mathbf{0{,}76}$ (`76,0 %`) |
+
+### Question 3 
+Nombre de paramètres entraînables du modèle (ResNet-50 à 10 classes) : $N_{\text{param}} = 23{,}5 \times 10^6\text{ paramètres}$ </br>
+Format des gradients communiqués par défaut dans DDP : fp32 ($32\text{ bits}$ par gradient) </br>
+Conversion bits $\rightarrow$ octets : $1\text{ octet} = 8\text{ bits}$ </br>
+Taille mémoire d'un gradient en fp32 :$$s_{\text{fp32}} = \frac{32\text{ bits}}{8\text{ bits/octet}} = 4\text{ octets}$$ </br>
+Volume total des gradients à synchroniser :$$V_{\text{grad}} = N_{\text{param}} \times s_{\text{fp32}}$$ </br>
+
+Ce qui donne : $$s_{\text{fp32}} = \frac{32}{8} = \mathbf{4\text{ octets}}$$ $$V_{\text{grad}} = 23{,}5 \times 10^6 \times 4\text{ octets} = 94 \times 10^6\text{ octets} = \mathbf{94\text{ Mo}}$$ </br>
+
+Temps de calcul sur 1 GPU (l4-x1) : $t_1 = \mathbf{137{,}8\text{ ms}}$ </br>  
+Temps de communication estimé (94 Mo) : $t_c \approx \mathbf{807\text{ ms}}$ </br>
+Temps mesuré sur 2 nœuds (l4-x2) : $t_{\text{mesuré}} = \mathbf{867{,}2\text{ ms}}$ </br>
+
+| Modèle / Scénario | Formule | Valeur | Écart avec $t_{\text{mesuré}}$ (`867,2 ms`) |
+| :--- | :---: | :---: | :---: |
+| **Aucun recouvrement** (calcul puis communication séquentiels) | $t_1 + t_c$ | $137{,}8 + 807 \approx \mathbf{944{,}8\text{ ms}}$ | $+77{,}6\text{ ms}$ (plus lent que mesuré) |
+| **Temps mesuré** (`l4-x2`) | $t_{\text{mesuré}}$ | **$\mathbf{867{,}2\text{ ms}}$** | Référence mesurée |
+| **Recouvrement parfait** (communication totalement masquée par le calcul) | $\max(t_1, t_c)$ | $\max(137{,}8;\, 807) \approx \mathbf{807{,}0\text{ ms}}$ | $-60{,}2\text{ ms}$ (borne théorique) |
+
+$$t_{\text{caché}} = (t_1 + t_c) - t_{\text{mesuré}} \approx 944{,}8 - 867{,}2 \approx \mathbf{77{,}6\text{ ms}}$$
+Pendant ces ~77,6 ms, le GPU termine la fin de la passe backward en parallèle de l'envoi par NCCL des premiers buckets de gradients déjà prêts sur le réseau.
+
+### Question 4 
+
+L'option --bf16-hook active un hook de communication DDP qui convertit les gradients en bf16 (2 octets au lieu de 4 en fp32) juste avant la synchronisation all-reduce entre les GPU, puis les reconvertit en fp32 après communication. Le volume réseau est ainsi divisé par 2, puisqu'on passe de 4 octets à 2 octets, ce qui réduit la taille des tenseurs échangés et par conséquent le temps de communication et débit sont améliorés. Le risque est de perdre la précision numérique sur les gradients
