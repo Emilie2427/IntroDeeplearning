@@ -1,5 +1,7 @@
 # CI6 : Accélérer un ResNet
 
+Les tableaux ont été créés à l'aide d'IA mais j'ai reformulé les analyses et réponses aux questions. 
+
 ## Exercice 0 
 
 La sortie de check_env.py est : </br>
@@ -47,5 +49,143 @@ ref-synth  a pour débit de 124,9 images/s (min = 124,9, max = 124,9), tandis qu
 ## Exercice 2
 
 Je n'arrive pas à mettre les fichiers json sur https://ui.perfetto.dev. 
+![Erreur](erreur_perfetto.png)
 
 ## Exercice 3
+
+### Question 1
+| Configuration | Données | Débit (img/s) | Pic mémoire (Go) | Temps de compilation (s) |
+| :--- | :--- | :---: | :---: | :---: |
+| `fp32`, `channels_last=False`, `compile=False` | `synthetic` | 823.4 | 5.93 | — |
+| `tf32`, `channels_last=False`, `compile=False` | `synthetic` | 1639.9 | 5.93 | — |
+| `bf16`, `channels_last=False`, `compile=False` | `synthetic` | 1907.5 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=False` | `synthetic` | 3143.7 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=True` | `synthetic` | 4063.6 | 3.24 | 45.4 |
+| `bf16`, `channels_last=True`, `compile=False` | `raw` (`workers=1`) | 281.9 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=True` | `raw` (`workers=1`) | 307.4 | 3.19 | 8.5 |
+| `bf16`, `channels_last=True`, `compile=False` | `raw` (`workers=3`) | 1060.2 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=True` | `raw` (`workers=3`) | 1327.0 | 3.19 | 11.1 |
+| `bf16`, `channels_last=True`, `compile=False` | `small` (`workers=1`) | 421.7 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=True` | `small` (`workers=1`) | 547.9 | 3.19 | 11.9 |
+| `bf16`, `channels_last=True`, `compile=False` | `small` (`workers=3`) | 2832.1 | 3.29 | — |
+| `bf16`, `channels_last=True`, `compile=True` | `small` (`workers=3`) | 1502.9 | 3.19 | 11.0 |
+
+### Question 2
+
+On remarque qu'il y a un changement de matériel, dans l'exercice 1, on avait NVIDIA H100 NVL MIG 1g.12gb, donc un débit de 124 images/s tandis que dans cet exercice on a NVIDIA H100 NVL, soit un débit de 823,4 images/s. </br>
+Ecart type : $$\frac{823,4 - 124,9}{124,9} \approx +559,2\,\% \quad (\text{soit un facteur } \times 6,59)$$ 
+Donc j'en conclus qu'on ne peut pas comparer les débits car le matériel a changé 
+
+### Question 3 
+
+ Facteur de gain (accélération) : $S = \frac{D_{\text{après}}}{D_{\text{avant}}}$
+
+Mesures `logs/tp6-ex3-57683.out`:
+  * `fp32-synthetic` : $823{,}4\text{ img/s}$ (pic mémoire : $5{,}93\text{ Go}$)
+  * `tf32-synthetic` : $1639{,}9\text{ img/s}$ (pic mémoire : $5{,}93\text{ Go}$)
+  * `bf16-synthetic` : $1907{,}5\text{ img/s}$ (pic mémoire : $3{,}29\text{ Go}$)
+  * `bf16-cl-synthetic` : $3143{,}7\text{ img/s}$ (pic mémoire : $3{,}29\text{ Go}$)
+  * `bf16-cl-compile-synthetic` : $4063{,}6\text{ img/s}$ (pic mémoire : $3{,}24\text{ Go}$)[cite: 21, 34, 35, 62]
+
+Ainsi on a 
+* **TF32** (`fp32` $\rightarrow$ `tf32`) : $\frac{1639{,}9}{823{,}4} = \mathbf{\times 1{,}99}$ (cumulé vs `fp32` : $\mathbf{\times 1{,}99}$)
+* **BF16** (`tf32` $\rightarrow$ `bf16`) : $\frac{1907{,}5}{1639{,}9} = \mathbf{\times 1{,}16}$ (cumulé vs `fp32` : $\frac{1907{,}5}{823{,}4} = \mathbf{\times 2{,}32}$)
+* **`channels_last`** (`bf16` $\rightarrow$ `bf16-cl`) : $\frac{3143{,}7}{1907{,}5} = \mathbf{\times 1{,}65}$ (cumulé vs `fp32` : $\frac{3143{,}7}{823{,}4} = \mathbf{\times 3{,}82}$)
+* **`torch.compile`** (`bf16-cl` $\rightarrow$ `bf16-cl-compile`) : $\frac{4063{,}6}{3143{,}7} = \mathbf{\times 1{,}29}$ (cumulé vs `fp32` : $\frac{4063{,}6}{823{,}4} = \mathbf{\times 4{,}94}$)
+
+Lorsqu'on passe en TF32, le GPU passe de ses cœurs classiques à des unités dédiées aux calculs matriciels (les Tensor Cores). On va environ 2 fois plus vite qu'en FP32 sans modifier le format des données en mémoire (on garde 5,93 Go).
+
+Lorsqu'on passe en BF16, les activations et calculs utilisent des nombres codés sur 2 octets en mémoire au lieu de 4. Comme ils sont deux fois plus légers qu'en FP32/TF32, on gagne du temps à les déplacer et on divise presque par deux la mémoire utilisée (3,29 Go au lieu de 5,93 Go). 
+
+Pour channels_last, on range les pixels de l'image exactement dans l'ordre attendu par les Tensor Cores (NHWC). Ainsi le GPU lit directement les données sans perdre de temps à les réorganiser.
+
+Enfin torch.compile, au lieu de lancer plusieurs petites opérations séparées (qui lisent et réécrivent en mémoire à chaque fois), PyTorch les regroupe en une seule grosse opération.
+
+### Question 4 
+
+| Configuration | `synthetic` (calcul seul) | `raw` (`1 worker`) | `raw` (`3 workers`) | `small` (`1 worker`) | `small` (`3 workers`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `bf16-cl` | 3143,7 img/s | 281,9 img/s (÷11,2) | 1060,2 img/s (÷3,0) | 421,7 img/s (÷7,5) | 2832,1 img/s (÷1,11) |
+| `bf16-cl-compile` | 4063,6 img/s | 307,4 img/s (÷13,2) | 1327,0 img/s (÷3,1) | 547,9 img/s (÷7,4) | 1502,9 img/s (÷2,7) |
+
+Pour le synthetic, les images sont déjà en mémoire GPU, donc le chargement n'utilise pas le CPU et le GPU calcule à pleine vitesse. </br>
+Pour raw avec 1 worker, comme les images sont grandes, le seul worker CPU met beaucoup de temps à les lire et les décoder pendant que le GPU ne fait rien. </br>
+Pour raw avec 3 workers, ils mettent moins de temps à décoder plus d'images puisqu'ils sont plus nombreux, mais ils restent 3x plus lent que le calcul GPU. </br>
+Pour small avec 1 worker, comme les images sont préredimensionnées, le débit est meilleur que raw avec 1 worker, mais il reste trop lent pour alimenter le GPU sans qu'il attende. </br>
+Pour small avec 3 workers, le CPU a un débit proche du synthetic, donc il arrive à presque alimenter le GPU en continu. </br>
+
+Le goulot d'étranglement pour raw (1 et 3 workers) et small (1 worker) est le CPU parce que le GPU passe la majorité de son temps à attendre les batchs. Pour small 3 workers sans compilation le goulot n'est pratiquement plus le chargement CPU, le CPU alimente le GPU presque en continu et que c'est maintenant le calcul du GPU qui limite le débit. Mais dès qu'on accélère encore le GPU avec compile le GPU réclame les images plus vite, et le chargement CPU redevient le goulot </br>
+
+Quand le chargement limite fortement, accélérer le GPU, faire compute, ne rapporte presque rien en débit global. </br>
+
+| Configuration (`1 worker`) | Médiane (`img_s`) | Min (`img_s_min`) | Max (`img_s_max`) | Écart (`Max − Min`) |
+| :--- | :---: | :---: | :---: | :---: |
+| `bf16-cl-raw-w1` | 281,9 | 252,1 | 338,4 | 86,3 img/s (~31 %) |
+| `bf16-cl-compile-raw-w1` | 307,4 | 228,7 | 323,3 | 94,6 img/s (~31 %) |
+| `bf16-cl-small-w1` | 421,7 | 411,5 | 466,8 | 55,3 img/s (~13 %) |
+| `bf16-cl-compile-small-w1` | 547,9 | 543,9 | 567,9 | 24,0 img/s (~4 %) |
+
+En données synthétiques, la dispersion est infime (< 1 %, avec 3131,2 à 3151,5 img/s) car le GPU est isolé. À 1 worker, la dispersion explose (par exemple 31% sur la première ligne) parce que le temps d'exécution dépend du CPU et du disque, qui sont partagés avec les autres tâches du nœud. </br>
+
+La loi d'Amdahl indique que si une fraction $p$ du temps est accélérée par un facteur $k$ (le calcul GPU) et qu'une fraction incompressible $(1 - p)$ ne l'est pas (ici le chargement CPU), l'accélération globale est bornée par :$$S = \frac{1}{(1 - p) + \frac{p}{k}} \xrightarrow[k \to \infty]{} \frac{1}{1 - p}$$
+Donc accélérer le GPU ne permet pas d'avoir un gain suffisant car le gain est borné par la loi d'Amdahl. 
+
+### Question 5
+ 
+Un H100 entier est environ 7 fois plus rapide en calcul qu'un MIG.
+
+Sur le jeu small, 3 workers suffisaient presque à suivre le rythme du calcul GPU. Comme un H100 entier est 7 fois plus rapide en calcul, il faut environ $3 \times 7 = 21\text{ workers}$. </br>
+Sur le jeu raw , 3 workers permettaient d'atteindre environ $\frac{1}{3}$ de la capacité de calcul. Pour alimenter un H100 entier en raw, il faudrait donc autour de $3 \times 3 \times 7 \approx \mathbf{63\text{ workers}}$ (soit une soixantaine de workers). </br>
+Capacité d'un nœud arcadia (30 cœurs),  pour le jeu small, les 30 cœurs suffiraient tout juste, puisqu'il en faut environ 21 au minimum (en comptant aussi le processus principal). En revanche, ils ne suffiraient pas pour le jeu raw.</br>
+
+### Question 6
+
+Dans `ex3.sh`, `torch.compile` est exécuté cinq fois successives sur le même modèle (`resnet50`, `batch=64`, `bf16`, `channels_last`) :
+1. `bf16-cl-compile-synthetic` : **45,4 s**
+2. `bf16-cl-compile-raw-w1` : **8,5 s**
+3. `bf16-cl-compile-raw-w3` : **11,1 s**
+4. `bf16-cl-compile-small-w1` : **11,9 s**
+5. `bf16-cl-compile-small-w3` : **11,0 s**
+
+On remarque que la première exécution est 4-5 fois plus lente que les autres. Cela s'explique par le fait que lors du premier lancement, le compilateur doit faire plusieurs opérations qu'il ne fait pas aux lancement suivants puisqu'il recharge directement les noyaux déjà compilés depuis le cache. </br>
+
+Calculs faits par l'ia, analyse reformulée par moi
+
+**Formule appliquée :**
+* Temps d'un pas (itération) : $t_{\text{pas}} = \frac{\text{batch}}{D}$
+* Nombre d'itérations $N$ pour amortir le temps de compilation $T_{\text{comp}}$ :
+  $$N = \frac{T_{\text{comp}}}{t_{\text{pas, sans compile}} - t_{\text{pas, avec compile}}}$$
+
+**Données (calcul pur en `synthetic`, `batch = 64`) :**
+* Débit sans compilation (`bf16-cl-synthetic`) : $3143{,}7\text{ img/s} \implies t_{\text{sans}} = \frac{64}{3143{,}7} \approx 20{,}36\text{ ms/pas}$
+* Débit avec compilation (`bf16-cl-compile-synthetic`) : $4063{,}6\text{ img/s} \implies t_{\text{avec}} = \frac{64}{4063{,}6} \approx 15{,}75\text{ ms/pas}$
+* Gain par pas : $\Delta t = 20{,}36 - 15{,}75 = \mathbf{4{,}61\text{ ms/pas}}$ ($0{,}00461\text{ s}$)
+
+**Application :**
+* **Sans cache (1re compilation, $T_{\text{comp}} = 45{,}4\text{ s}$) :**
+  $$N = \frac{45{,}4}{0{,}00461} \approx \mathbf{9\,851\text{ itérations}}$$
+* **Avec cache (compilations suivantes, $T_{\text{comp}} \approx 11{,}0\text{ s}$, ou $8{,}5\text{ s}$ au minimum) :**
+  $$N = \frac{11{,}0}{0{,}00461} \approx \mathbf{2\,387\text{ itérations}} \quad \left(\text{et } \frac{8{,}5}{0{,}00461} \approx \mathbf{1\,844\text{ itérations}} \text{ pour } 8{,}5\text{ s}\right)$$
+
+Pour compiler au démarrage, il faut 11 sec avec cache et 45,4 sans. Or chaque pas fait gagner 4,61sec, donc $$402 \times 0{,}00461\text{ s} \approx \mathbf{1{,}85\text{ seconde}}$$ qui est largement inférieur au temps perdu au démarrage, donc ce n'est pas rentable pour 2 epochs. 
+
+### Question 7
+
+| Métrique / Critère | `fp32` | `bf16` (précision mixte) | Rapport / Observation |
+| :--- | :---: | :---: | :--- |
+| **Batch maximal mesuré** | **1 128** | **2 200** | Rapport réel : $\frac{2\,200}{1\,128} \approx \mathbf{1{,}95}$ |
+
+Le cours dit quu'en passant de fp32 à bf16, la mémoire occupée par les activations est divisée par 2, ce qui permet en théorie de doubler la taille du batch maximal à mémoire GPU constante, donc le résultat obtenu est conforme au cours. </br>
+Il y a certains éléments qui ont une taille fixe comme les gradients accumulés, donc ces éléments ne changent pas en bf16, ce qui explique que le rapport n'est pas de 2. 
+
+### Question 8
+
+| Métrique | `train.py` (époque 0) | `train.py` (époque 1) | `ref-raw` (exercice 1) |
+| :--- | :---: | :---: | :---: |
+| **Durée d'époque** | **61,8 s** | **10,6 s** | **103,7 s** |
+| **Débit** | 208 img/s | 1 213 img/s | 124,6 img/s |
+| **Top-1 validation** | **0,990** (99,0 %) | **0,994** (99,4 %) | — |
+| **Accélération vs `ref-raw`** | $\frac{103{,}7}{61{,}8} \approx \mathbf{1{,}68\times}$ | $\frac{103{,}7}{10{,}6} \approx \mathbf{9{,}78\times}$ | Référence ($1{,}00\times$) |
+
+La première époque est plus lente car les noyaux sont compilés et mis en cache, il y a aussi le démarrage des workers. 
+Sur la seconde époque (régime établi) : $\frac{103{,}7\text{ s}}{10{,}6\text{ s}} \approx \mathbf{9{,}78\times}$ plus rapide que ref-raw (soit près de $10\times$).Sur les 2 époques cumulées : train.py prend $61{,}8 + 10{,}6 = \mathbf{72{,}4\text{ s}}$, contre $2 \times 103{,}7 = \mathbf{207{,}4\text{ s}}$ pour ref-raw, soit un gain global de $\frac{207{,}4}{72{,}4} \approx \mathbf{2{,}86\times}$ sur l'ensemble des deux époques.

@@ -1,8 +1,6 @@
-"""TP6 : débit d'entraînement d'un ResNet sur un GPU, pour une configuration donnée."""
 import argparse
 import gc
 import time
-
 import torch
 import torch.nn as nn
 
@@ -42,7 +40,7 @@ def setup(args, device):
         model = model.to(memory_format=torch.channels_last)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
     amp_dtype = torch.bfloat16 if args.precision == "bf16" else None
-    fwd = torch.compile(model)(model) if args.compile else model
+    fwd = torch.compile(model) if args.compile else model
     return make_train_step(fwd, opt, nn.CrossEntropyLoss(), amp_dtype)
 
 
