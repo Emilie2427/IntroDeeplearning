@@ -1,0 +1,3 @@
+tag,materiel,epoque,precision,channels_last,compile,donnees,workers,epoque_s,img_s,top1_val
+best,NVIDIA H100 NVL,0,bf16,True,True,small,3,61.8,208.2,0.99
+best,NVIDIA H100 NVL,1,bf16,True,True,small,3,10.6,1212.8,0.994

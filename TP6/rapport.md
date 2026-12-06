@@ -276,3 +276,189 @@ On part de la même graine pour garantir que les poids initiaux soient identique
 Sans appeler sampler.set_epoch(epoch), epoch reste constant (0) et le sampler produit exactement le même mélange et la même répartition d'exemples entre rangs à chaque époque. </br>
 Dans make_ddp_step, on accumule accum micro-batchs avant un pas d'optimiseur (opt.step()), en divisant la perte par accum afin d'obtenir la moyenne des gradients. sans with model.no_sync(), on aurait la synchronisation à chaque loss.backward ce qui annulerait le gain de temps réseau de l'accumulation.
 
+## Exercice 5
+
+Lors de l'exécution de l'exercice 5, le script `quantize.py` a initialement échoué en raison d'un décalage de versions entre PyTorch (`2.5.1+cu121`) et `torchao` dans l'environnement conda `deeplearning`, empêchant l'importation de l'API `pt2e` (`X86InductorQuantizer`). </br>
+
+Les messages d'erreurs étaient : 
+
+* **Incompatibilité de version et attribut `torch.int1` manquant :**
+  ```text
+  Skipping import of cpp extensions due to incompatible torch version. Please upgrade to torch >= 2.11.0 (found 2.5.1+cu121).
+  ...
+  File ".../torchao/quantization/quant_primitives.py", line 191, in <module>
+      torch.int1: (-(2**0), 2**0 - 1),
+  AttributeError: module 'torch' has no attribute 'int1'
+  ```
+* **Sous-module `pt2e` introuvable avec l'ancienne version :**
+  ```text
+  ModuleNotFoundError: No module named 'torchao.quantization.pt2e'
+  ```
+
+Pour corriger, j'ai fait ces commandes : 
+
+1. **Mise à jour conjointe de `torch`, `torchvision` et `torchao` dans l'environnement `deeplearning` :**
+   ```bash
+   conda run -n deeplearning pip install --upgrade torch torchvision torchao
+   ```
+2. **Vérification de la compatibilité et de l'import du quantizer x86 :**
+   ```bash
+   conda run -n deeplearning python -c "import torch, torchao; from torchao.quantization.pt2e.quantizer import x86_inductor_quantizer; print('OK:', torch.__version__, torchao.__version__)"
+   ```
+   Sortie obtenue :
+   ```text
+   OK: 2.14.1+cu130 0.18.0
+   ```
+3. **Relance du job SLURM de mesure :**
+   ```bash
+   mkdir -p logs
+   sbatch ex5.sh
+   ```
+
+### Question 1 
+
+| Variante | Taille (Mo) | Latence (ms) | Premier appel (s) | Top-1 |
+| --- | --- | --- | --- | --- |
+| `fp32-eager` | 94,3 | 50,77 | 0,1 | 0,994 |
+| `fp32` | 94,3 | 21,52 | 23,2 | 0,994 |
+| `bf16` | 47,2 | 20,6 | 4,6 | 0,994 |
+| `int8` | 23,9 | 7,66 | 2,6 | 0,994 |
+
+### Question 2 
+
+Le rapport ne fait pas exactement 4 car tous les tenseurs ne sont pas passés en int8, les paramètres ou les métadonnées sont restés en flottant. </br>
+Dans state.dict() on conserve des tenseurs inutilisés comme les poids fp32 d'origine, mesurer state_dict() surestimerait donc la taille réelle du modèle déployé. 
+
+### Question 3 
+En passant de fp32-eager ($50{,}77\text{ ms}$) à fp32 compilé ($21{,}52\text{ ms}$), torch.compile divise déjà la latence par $2{,}36$ grâce à la fusion d'opérateurs, ce qui réduit les allers-retours en mémoire et la surcharge de lancement Python.   </br>
+Puis bf16 compilé ($20{,}60\text{ ms}$) ne permet pas de réduire la latence. </br> 
+En revanche int8 compilé ($7{,}66\text{ ms}$) permet de réduire d $2{,}81\times$ sur le fp32 compilé.</br>
+Notre but est de mesurer la quantification, or torchao + X86InductorQuantizer passe obligatoirement par torch.compile (TorchInductor) pour générer les noyaux CPU int8, donc on doit comparer int8 à fp32 compilé, sinon on mesurerait deux choses, la quantification et la compilation. </br>
+Les extensions matérielles VNNI (avx512_vnni) et AMX (amx_tile, amx_int8) accélèrent les calculs vectoriels/matriciels en int8 exploités par TorchInductor (via oneDNN/MKL-DNN), donc oui e gain de l’int8 est en rapport avec les drapeaux CPU relevés à l’exercice 0.
+
+### Question 4
+
+On remarque que top-1 reste constant égal à 0,994, donc il n'y a pas de perte de précision d'après le top-1. Ainsi le top1 n'est pas suffisant pour juger la perte. Le top1 ne mesure que le maintien de la classe la plus probable, tant que le score de la bonne classe reste au-dessus de la deuxième, le top-1 ne bouge pas. Alors qu'accord_fp32 vérifie si le modèle prend exactement la même décision que la référence fp32 non compilée sur chaque image, tandis qu'ecart_logits mesure l'ampleur de la dérive numérique continue des scores de sortie.
+
+| Métrique (4 threads, `n_val=500`) | `calib200` (200 images) | `calib10` (10 images) |
+| :--- | :---: | :---: |
+| **`top1_val`** | `0,994` | `0,994` |
+| **`accord_fp32`** | `1,0` | `0,998` |
+| **`ecart_logits`** | `0,0946` | `0,0881` |
+
+On remarque que les métriques sont très proches, donc la quantification int8 est ici peu sensible à la taille du jeu de calibration. La calibration sert à fixer à l'avance les échelles d'activations à partir des bornes min et max observées sur un échantillon de données sans réentraînement. Avec seulement 10 images, l'estimation de ces plages est plus fragile et peut faire varier les logits ou basculer quelques prédictions. 
+
+### Question 5 
+
+| Variante | Latence 1 thread (ms) | Latence 4 threads (ms) | Facteur d’accélération (1 → 4 threads) |
+| :--- | :---: | :---: | :---: |
+| `fp32` | 73,32 | 21,52 | 3,41× |
+| `int8` | 21,23 | 7,66 | 2,77× |
+L’accélération n’est pas proportionnelle au nombre de threads car passer de 1 à 4 threads quadruplerait le gain si c’était linéaire, or on observe environ 3,41× en fp32 et 2,77× en int8. 
+L'accélaration n'est pas proportionnelle car diviser le travail entre plusieurs threads CPU introduit des barrières de synchronisation et de coordination à chaque étape et l’exécution tourne sur un nœud partagé avec d’autres jobs et conserve des phases séquentielles ou de faible parallélisme (loi d’Amdahl). Par ailleurs l’int8 à 1 thread (21,23 ms) est déjà plus rapide que le fp32 à 4 threads (21,52 ms), et l’association int8 + 4 threads (7,66 ms) donne le meilleur compromis mesuré ici. 
+
+### Question 6 
+La quantification dynamique quantifie les poids à l'avance mais calcule les paramètres d'échelle des activations à la volée à chaque étape, ce qui ajoute une surcharge importante et cible surtout les couches linéaires (Linear). Or un ResNet est dominé par les convolutions (Conv2d) et a peu de couches linéaires, si bien que le coût de calcul dynamique des échelles d'activations annule l'intérêt sur ce type d'architecture.
+
+## Etape finale 
+### results_bench.csv
+
+| tag | materiel | arch | precision | channels_last | compile | donnees | workers | pin_memory | batch | img_s | img_s_min | img_s_max | pic_memoire_go | compilation_s | epoque_s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ref-synth | NVIDIA H100 NVL MIG 1g.12gb | resnet50 | fp32 | False | False | synthetic |  |  | 64 | 124.9 | 124.9 | 124.9 | 5.93 | nan | nan |
+| ref-raw | NVIDIA H100 NVL MIG 1g.12gb | resnet50 | fp32 | False | False | raw | 3 | True | 64 | 124.6 | 124.6 | 124.8 | 5.93 | nan | 103.7 |
+| raw-w0 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | raw | 0 | True | 64 | 197.4 | 191.8 | 203.0 | 5.93 | nan | nan |
+| raw-w1 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | raw | 1 | True | 64 | 307.2 | 305.8 | 308.7 | 5.93 | nan | nan |
+| raw-w2 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | raw | 2 | True | 64 | 739.7 | 691.7 | 787.8 | 5.93 | nan | nan |
+| raw-w3 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | raw | 3 | True | 64 | 817.4 | 816.6 | 818.3 | 5.93 | nan | nan |
+| raw-w3-nopin | NVIDIA H100 NVL | resnet50 | fp32 | False | False | raw | 3 | False | 64 | 724.0 | 720.1 | 727.9 | 5.93 | nan | nan |
+| small-w0 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | small | 0 | True | 64 | 328.9 | 318.7 | 339.1 | 5.93 | nan | nan |
+| small-w3 | NVIDIA H100 NVL | resnet50 | fp32 | False | False | small | 3 | True | 64 | 811.6 | 807.3 | 816.0 | 5.93 | nan | nan |
+| fp32-synthetic | NVIDIA H100 NVL | resnet50 | fp32 | False | False | synthetic |  |  | 64 | 823.4 | 819.3 | 825.0 | 5.93 | nan | nan |
+| tf32-synthetic | NVIDIA H100 NVL | resnet50 | tf32 | False | False | synthetic |  |  | 64 | 1639.9 | 1628.5 | 1666.5 | 5.93 | nan | nan |
+| bf16-synthetic | NVIDIA H100 NVL | resnet50 | bf16 | False | False | synthetic |  |  | 64 | 1907.5 | 1907.5 | 1907.5 | 3.29 | nan | nan |
+| bf16-cl-synthetic | NVIDIA H100 NVL | resnet50 | bf16 | True | False | synthetic |  |  | 64 | 3143.7 | 3131.2 | 3151.5 | 3.29 | nan | nan |
+| bf16-cl-compile-synthetic | NVIDIA H100 NVL | resnet50 | bf16 | True | True | synthetic |  |  | 64 | 4063.6 | 3917.5 | 4082.2 | 3.24 | 45.4 | nan |
+| bf16-cl-raw-w1 | NVIDIA H100 NVL | resnet50 | bf16 | True | False | raw | 1 | True | 64 | 281.9 | 252.1 | 338.4 | 3.29 | nan | nan |
+| bf16-cl-compile-raw-w1 | NVIDIA H100 NVL | resnet50 | bf16 | True | True | raw | 1 | True | 64 | 307.4 | 228.7 | 323.3 | 3.19 | 8.5 | nan |
+| bf16-cl-raw-w3 | NVIDIA H100 NVL | resnet50 | bf16 | True | False | raw | 3 | True | 64 | 1060.2 | 835.4 | 1779.4 | 3.29 | nan | nan |
+| bf16-cl-compile-raw-w3 | NVIDIA H100 NVL | resnet50 | bf16 | True | True | raw | 3 | True | 64 | 1327.0 | 842.7 | 2529.7 | 3.19 | 11.1 | nan |
+| bf16-cl-small-w1 | NVIDIA H100 NVL | resnet50 | bf16 | True | False | small | 1 | True | 64 | 421.7 | 411.5 | 466.8 | 3.29 | nan | nan |
+| bf16-cl-compile-small-w1 | NVIDIA H100 NVL | resnet50 | bf16 | True | True | small | 1 | True | 64 | 547.9 | 543.9 | 567.9 | 3.19 | 11.9 | nan |
+| bf16-cl-small-w3 | NVIDIA H100 NVL | resnet50 | bf16 | True | False | small | 3 | True | 64 | 2832.1 | 2798.1 | 3039.7 | 3.29 | nan | nan |
+| bf16-cl-compile-small-w3 | NVIDIA H100 NVL | resnet50 | bf16 | True | True | small | 3 | True | 64 | 1502.9 | 1499.1 | 2176.2 | 3.19 | 11.0 | nan |
+
+### results_ddp.csv
+
+| tag | materiel | processus | noeuds | backend | precision | bf16_hook | donnees | accumulation | batch_par_processus | batch_effectif | pas_ms | img_s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| l4-x1 | NVIDIA L4 | 1 | 1 | nccl | bf16 | False | synthetic | 1 | 64 | 64 | 137.8 | 464.5 |
+| l4-x2 | NVIDIA L4 | 2 | 2 | nccl | bf16 | False | synthetic | 1 | 64 | 128 | 867.2 | 147.6 |
+| l4-x2-bf16hook | NVIDIA L4 | 2 | 2 | nccl | bf16 | True | synthetic | 1 | 64 | 128 | 464.1 | 275.8 |
+| l4-x1-accum8 | NVIDIA L4 | 1 | 1 | nccl | bf16 | False | synthetic | 8 | 64 | 512 | 1042.9 | 490.9 |
+| l4-x2-accum8-bf16hook | NVIDIA L4 | 2 | 2 | nccl | bf16 | True | synthetic | 8 | 64 | 1024 | 1372.3 | 746.2 |
+
+### results_maxbatch.csv
+
+| tag | materiel | precision | channels_last | batch_max |
+|---|---|---|---|---|
+| ref-maxbatch | NVIDIA H100 NVL MIG 1g.12gb | fp32 | False | 120 |
+| maxbatch-bf16 | NVIDIA H100 NVL | bf16 | True | 2200 |
+| maxbatch-fp32 | NVIDIA H100 NVL | fp32 | False | 1128 |
+
+### results_quant.csv
+
+| tag | variante | threads | calibration | taille_mo | latence_ms | premier_appel_s | top1_val | accord_fp32 | ecart_logits | n_val |
+|---|---|---|---|---|---|---|---|---|---|---|
+| calib200 | fp32-eager | 4 |  | 94.3 | 50.77 | 0.1 | 0.994 | 1.0 | 0.0 | 500 |
+| calib200 | fp32 | 4 |  | 94.3 | 21.52 | 23.2 | 0.994 | 1.0 | 0.0 | 500 |
+| calib200 | bf16 | 4 |  | 47.2 | 20.6 | 4.6 | 0.994 | 1.0 | 0.0285 | 500 |
+| calib200 | int8 | 4 | 200 | 23.9 | 7.66 | 2.6 | 0.994 | 1.0 | 0.0946 | 500 |
+| calib10 | int8 | 4 | 10 | 23.9 | 7.65 | 8.2 | 0.994 | 0.998 | 0.0881 | 500 |
+| threads1 | fp32 | 1 |  | 94.3 | 73.32 | 10.5 | 0.99 | 1.0 | 0.0 | 100 |
+| threads1 | int8 | 1 | 200 | 23.9 | 21.23 | 2.7 | 0.99 | 1.0 | 0.0952 | 100 |
+
+### results_train.csv
+
+| tag | materiel | epoque | precision | channels_last | compile | donnees | workers | epoque_s | img_s | top1_val |
+|---|---|---|---|---|---|---|---|---|---|---|
+| best | NVIDIA H100 NVL | 0 | bf16 | True | True | small | 3 | 61.8 | 208.2 | 0.99 |
+| best | NVIDIA H100 NVL | 1 | bf16 | True | True | small | 3 | 10.6 | 1212.8 | 0.994 |
+
+
+### Question 1
+
+| Étape / Configuration (`tag`) | Matériel | Données | Débit (`img/s`) | Pic mémoire | Temps / époque |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| **Réf. Ex. 1** (`ref-synth`) | H100 NVL MIG `1g.12gb` (`fp32`) | `synthetic` | 124,9 | 5,93 Go | — |
+| **Réf. Ex. 1** (`ref-raw`) | H100 NVL MIG `1g.12gb` (`fp32`, `w=3`, `pin=True`) | `raw` | 124,6 | 5,93 Go | 103,7 s |
+| **GPU complet `fp32`** (`fp32-synthetic`) | H100 NVL (`fp32`) | `synthetic` | 823,4 | 5,93 Go | — |
+| **GPU complet `tf32`** (`tf32-synthetic`) | H100 NVL (`tf32`) | `synthetic` | 1 639,9 | 5,93 Go | — |
+| **GPU complet `bf16`** (`bf16-synthetic`) | H100 NVL (`bf16`) | `synthetic` | 1 907,5 | 3,29 Go | — |
+| **GPU + `channels_last`** (`bf16-cl-synthetic`) | H100 NVL (`bf16`, `cl=True`) | `synthetic` | 3 143,7 | 3,29 Go | — |
+| **Meilleure pointe GPU** (`bf16-cl-compile-synthetic`) | H100 NVL (`bf16`, `cl=True`, `compile=True`) | `synthetic` | **4 063,6** | **3,24 Go** | — |
+| **Meilleur bench I/O réel** (`bf16-cl-small-w3`) | H100 NVL (`bf16`, `cl=True`, `w=3`, `pin=True`) | `small` | **2 832,1** | 3,29 Go | — |
+| **Entraînement réel** (`best`, époque 0 → 1) | H100 NVL (`bf16`, `cl=True`, `compile=True`, `w=3`) | `small` | 208,2 → **1 212,8** | ~3,19 Go | 61,8 s → **10,6 s** |
+| **DDP référence 1 GPU** (`l4-x1`) | 1 × NVIDIA L4 (`bf16`, `accum=1`) | `synthetic` | 464,5 | — | — |
+| **DDP 2 nœuds brut** (`l4-x2`) | 2 × NVIDIA L4 (2 nœuds, `bf16`, `hook=False`) | `synthetic` | 147,6 | — | — |
+| **DDP 2 nœuds + hook** (`l4-x2-bf16hook`) | 2 × NVIDIA L4 (2 nœuds, `bf16`, `hook=True`) | `synthetic` | 275,8 | — | — |
+| **DDP 2 nœuds optimal** (`l4-x2-accum8-bf16hook`) | 2 × NVIDIA L4 (2 nœuds, `bf16`, `accum=8`, `hook=True`) | `synthetic` | **746,2** | — | — |
+| **Inférence CPU baseline** (`calib200 / fp32-eager`) | CPU (4 threads, `batch=1`, `fp32`) | validation | 19,7 *(50,77 ms)* | 94,3 Mo *(poids)* | — |
+| **Inférence CPU `int8`** (`calib200 / int8`) | CPU (4 threads, `batch=1`, `int8`, `compile`) | validation | **130,5** *(7,66 ms)* | **23,9 Mo** *(poids)* | — |
+
+### Question 2
+
+| Configuration | Temps de pas (`ms`) | Surcoût DDP mesuré (`ms`) | Part du temps de pas | Débit (`img/s`) | Efficacité parallèle |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `l4-x1` (référence 1 GPU) | 137,8 | 0,0 | 0 % | 464,5 | 100 % |
+| `l4-x2` (`bf16_hook=False`, `accum=1`) | 867,2 | **+729,4** | **84,1 %** | 147,6 | **15,9 %** *(0,32×)* |
+| `l4-x2-bf16hook` (`bf16_hook=True`, `accum=1`) | 464,1 | **+326,3** | **70,3 %** | 275,8 | **29,7 %** *(0,59×)* |
+| `l4-x1-accum8` (1 GPU, `accum=8`) | 1 042,9 | 0,0 | 0 % | 490,9 | 100 % |
+| `l4-x2-accum8-bf16hook` (2 GPUs, `accum=8`) | 1 372,3 | **+329,4** | **24,0 %** | 746,2 | **76,0 %** *(1,52×)* |
+
+Passer de 1 GPU à 2 nœuds L4 dégrade le débit de 464,5 à 147,6 img/s (0,32× au lieu de 2,00×) car le chargement des données compte pour 0 %, tandis que la communication et la synchronisation all reduce inter-nœuds ajoutent 729,4 ms (84,1 % du temps de pas). L’activation de bf16_hook réduit ce surcoût de 55,3 % (326,3 ms, soit 70,3 % du pas sur l4-x2-bf16hook), et accumulation = 8 (l4-x2-accum8-bf16hook) amortit une synchronisation de 329,4 ms sur 8 micro-pas (24,0 % du pas), permettant enfin d’atteindre 746,2 img/s (1,52×).
+
+### Question 3 
+choisir 1 seul GPU complet NVIDIA H100 NVL en bf16, avec le format mémoire channels_last=True, le jeu pré-redimensionné small chargé par workers=3 et pin_memory=True, sans torch.compile pour les entraînements courts (et avec compile=True uniquement pour des entraînements longs), car cette configuration offre le meilleur compromis débit/mémoire sur données réelles (comme montré à l'exercice 3) tout en évitant le surcoût de compilation initial et le goulot réseau inter-nœuds du DDP observé à l'exercice 4. </br>
+
+Pour déployer le CPU on peut faire la quantification avec int8 compilée (calib200) sur 4 threads, qui divise le poids du modèle par 3,95 et la latence par 2,81. 

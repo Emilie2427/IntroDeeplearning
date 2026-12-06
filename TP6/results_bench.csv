@@ -1,3 +1,23 @@
 tag,materiel,arch,precision,channels_last,compile,donnees,workers,pin_memory,batch,img_s,img_s_min,img_s_max,pic_memoire_go,compilation_s,epoque_s
 ref-synth,NVIDIA H100 NVL MIG 1g.12gb,resnet50,fp32,False,False,synthetic,,,64,124.9,124.9,124.9,5.93,nan,nan
 ref-raw,NVIDIA H100 NVL MIG 1g.12gb,resnet50,fp32,False,False,raw,3,True,64,124.6,124.6,124.8,5.93,nan,103.7
+raw-w0,NVIDIA H100 NVL,resnet50,fp32,False,False,raw,0,True,64,197.4,191.8,203.0,5.93,nan,nan
+raw-w1,NVIDIA H100 NVL,resnet50,fp32,False,False,raw,1,True,64,307.2,305.8,308.7,5.93,nan,nan
+raw-w2,NVIDIA H100 NVL,resnet50,fp32,False,False,raw,2,True,64,739.7,691.7,787.8,5.93,nan,nan
+raw-w3,NVIDIA H100 NVL,resnet50,fp32,False,False,raw,3,True,64,817.4,816.6,818.3,5.93,nan,nan
+raw-w3-nopin,NVIDIA H100 NVL,resnet50,fp32,False,False,raw,3,False,64,724.0,720.1,727.9,5.93,nan,nan
+small-w0,NVIDIA H100 NVL,resnet50,fp32,False,False,small,0,True,64,328.9,318.7,339.1,5.93,nan,nan
+small-w3,NVIDIA H100 NVL,resnet50,fp32,False,False,small,3,True,64,811.6,807.3,816.0,5.93,nan,nan
+fp32-synthetic,NVIDIA H100 NVL,resnet50,fp32,False,False,synthetic,,,64,823.4,819.3,825.0,5.93,nan,nan
+tf32-synthetic,NVIDIA H100 NVL,resnet50,tf32,False,False,synthetic,,,64,1639.9,1628.5,1666.5,5.93,nan,nan
+bf16-synthetic,NVIDIA H100 NVL,resnet50,bf16,False,False,synthetic,,,64,1907.5,1907.5,1907.5,3.29,nan,nan
+bf16-cl-synthetic,NVIDIA H100 NVL,resnet50,bf16,True,False,synthetic,,,64,3143.7,3131.2,3151.5,3.29,nan,nan
+bf16-cl-compile-synthetic,NVIDIA H100 NVL,resnet50,bf16,True,True,synthetic,,,64,4063.6,3917.5,4082.2,3.24,45.4,nan
+bf16-cl-raw-w1,NVIDIA H100 NVL,resnet50,bf16,True,False,raw,1,True,64,281.9,252.1,338.4,3.29,nan,nan
+bf16-cl-compile-raw-w1,NVIDIA H100 NVL,resnet50,bf16,True,True,raw,1,True,64,307.4,228.7,323.3,3.19,8.5,nan
+bf16-cl-raw-w3,NVIDIA H100 NVL,resnet50,bf16,True,False,raw,3,True,64,1060.2,835.4,1779.4,3.29,nan,nan
+bf16-cl-compile-raw-w3,NVIDIA H100 NVL,resnet50,bf16,True,True,raw,3,True,64,1327.0,842.7,2529.7,3.19,11.1,nan
+bf16-cl-small-w1,NVIDIA H100 NVL,resnet50,bf16,True,False,small,1,True,64,421.7,411.5,466.8,3.29,nan,nan
+bf16-cl-compile-small-w1,NVIDIA H100 NVL,resnet50,bf16,True,True,small,1,True,64,547.9,543.9,567.9,3.19,11.9,nan
+bf16-cl-small-w3,NVIDIA H100 NVL,resnet50,bf16,True,False,small,3,True,64,2832.1,2798.1,3039.7,3.29,nan,nan
+bf16-cl-compile-small-w3,NVIDIA H100 NVL,resnet50,bf16,True,True,small,3,True,64,1502.9,1499.1,2176.2,3.19,11.0,nan
