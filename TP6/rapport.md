@@ -237,3 +237,42 @@ Pendant ces ~77,6 ms, le GPU termine la fin de la passe backward en parallèle d
 ### Question 4 
 
 L'option --bf16-hook active un hook de communication DDP qui convertit les gradients en bf16 (2 octets au lieu de 4 en fp32) juste avant la synchronisation all-reduce entre les GPU, puis les reconvertit en fp32 après communication. Le volume réseau est ainsi divisé par 2, puisqu'on passe de 4 octets à 2 octets, ce qui réduit la taille des tenseurs échangés et par conséquent le temps de communication et débit sont améliorés. Le risque est de perdre la précision numérique sur les gradients
+
+### Question 5 
+
+Chaque GPU garde son propre batch de 64 images au lieu de partager un batch global fixe, ce qui fait passer le batch de 64 sur 1 GPU à 128 sur 2 GPU (et de 512 à 1 024 avec accum=8). La loi d'Amdahl ne s'applique donc pas directement car la charge totale augmente avec le nombre de GPU au lieu d'être divisée.
+
+Nombre de micro-batchs par pas : $k = 8$ (--accum 8) </br>
+Temps de calcul par micro-batch sur 1 GPU :Avec l4-x1 (accum=1) : $t_1 = \mathbf{137{,}8\text{ ms}}$ </br>
+(Ou via l4-x1-accum8 : $1\,042{,}9 / 8 \approx \mathbf{130{,}4\text{ ms}}$ par micro-batch) </br>
+Temps de communication avec --bf16-hook (gradients divisés par 2 : $47\text{ Mo}$ au lieu de $94\text{ Mo}$) :$$t_c^{\text{bf16}} = \frac{t_c^{\text{fp32}}}{2} \approx \frac{807}{2} = \mathbf{403{,}5\text{ ms}}$$ </br>
+Durée recouverte trouvée précédemment : $t_{\text{rec}} \approx \mathbf{77{,}6\text{ ms}}$ </br>
+Temps mesuré sur l4-x2-accum8-bf16hook : $T_{2,\text{mesuré}} = \mathbf{1\,372{,}3\text{ ms}}$ </br>
+Ainsi on a : </br>
+Avec $t_1 = 137{,}8\text{ ms}$ (référence l4-x1) :$$T_2 \approx 8 \times 137{,}8 + 403{,}5 - 77{,}6 = 1\,102{,}4 + 403{,}5 - 77{,}6 = \mathbf{1\,428{,}3\text{ ms}}$$ </br>
+(Variante avec $k \, t_1 = 1\,042{,}9\text{ ms}$ issu de l4-x1-accum8 :)$$T_2 \approx 1\,042{,}9 + 403{,}5 - 77{,}6 = \mathbf{1\,368{,}8\text{ ms}}$$
+
+| Référence utilisée pour $k \, t_1$ | Prédiction $T_2$ | Mesure réelle | Écart relatif |
+| :--- | :---: | :---: | :---: |
+| **$8 \times t_1(\text{l4-x1}) = 1\,102{,}4\text{ ms}$** | **$1\,428{,}3\text{ ms}$** | **$1\,372{,}3\text{ ms}$** | **$+4{,}1\,\%$** ($+56{,}0\text{ ms}$) |
+| **$T_1(\text{l4-x1-accum8}) = 1\,042{,}9\text{ ms}$** | **$1\,368{,}8\text{ ms}$** | **$1\,372{,}3\text{ ms}$** | **$-0{,}26\,\%$** ($-3{,}5\text{ ms}$) |
+
+On remarque que la prédiction est très proche du réelle. Sans accumulation, pour traiter 8 micro-batchs, on fait 8 transferts réseau, donc le réseau bloque les GPU 8 fois. Alors qu'avec accumulation, our traiter les mêmes 8 micro-batchs, on ne fait plus qu'1 seul transfert réseau à la fin (on divise donc par 8 le temps total passé sur le réseau pour la même quantité d'images). Mais il faut que S > 1, c'est à dire que les 2 GPU sont plus rapides que 1 GPU. 
+
+### Question 6 
+
+Le DDP sur 2 nœuds devient rentable dès que l'accélération dépasse 1, c'est-à-dire lorsque le temps d'un pas sur 2 GPU est inférieur à deux fois le temps d'un pas sur 1 GPU. Ainsi  il faut que le temps de calcul par pas d'optimiseur ($k\,t_1$) dépasse le coût de communication réseau non masqué ($t_c - t_{\text{rec}}$), que le calcul domine le transfert réseau. </br>
+Pour cela on peut compresser les gradients, afin de réduire le volume de données à transférer. Cependant le risque est de perdre en précision numérique sur les gradients, de plus on risque d'arrondir des petits gradients. On peut aussi accumuler les gradients, afin de réduire la fréquence de communication. Cependant cela augmente la taille du batch ce qui réduit le nombre de mises à jour par époque et peut ralentir la convergence
+
+### Question 7 
+
+Pour un entrainement avec AdamW, on ajuste le taux d'apprentissage à l'aide de cette formule $$\eta = \eta_0 \cdot \sqrt{\frac{B_{\text{eff}}}{B_0}}$$
+Pour un entrainement avec SGD, on ajuste avec cette formule 
+$$\eta = \eta_0 \cdot \frac{B_{\text{eff}}}{B_0}$$
+
+### Question 8 
+
+On part de la même graine pour garantir que les poids initiaux soient identiques partout afin que les copies du modèle restent synchronisées tout au long de l'entraînement puisqu'on n'échange que les gradients moyens, pas les poids. Mais il faut des données différentes après pour ne pas avoir des gradients locaux identiques.</br>
+Sans appeler sampler.set_epoch(epoch), epoch reste constant (0) et le sampler produit exactement le même mélange et la même répartition d'exemples entre rangs à chaque époque. </br>
+Dans make_ddp_step, on accumule accum micro-batchs avant un pas d'optimiseur (opt.step()), en divisant la perte par accum afin d'obtenir la moyenne des gradients. sans with model.no_sync(), on aurait la synchronisation à chaque loss.backward ce qui annulerait le gain de temps réseau de l'accumulation.
+
