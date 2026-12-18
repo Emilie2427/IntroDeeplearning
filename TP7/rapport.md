@@ -102,3 +102,48 @@ donc la sonde linéaire est meilleure sur teacher-ep500 que ce soit avce 1% d'é
 
 ### Question 6 
 L'encodeur est aléatoire et gelé, mais la sonde linéaire (nn.Linear(512, 10)) est bien entraînée de façon supervisée sur les 50 000 images de CIFAR-10.
+
+## Exercice 3
+
+### Question 1
+| Tag | Batch | Accum | $\tau$ | Aug | `loss_init` | `loss_final` | **k-NN** | `align` | `uniform` | Temps | `peak_gb` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`abl-ref`** | 256 | 1 | `0.2` | `full` | `6.217` | `2.6971` | **`0.7019`** | `0.3566` | `-3.6965` | `3.5 min` | `1.42 Go` |
+| `abl-tau005` | 256 | 1 | `0.05` | `full` | `8.183` | `0.7130` | `0.6763` | `0.3767` | `-3.4433` | `3.5 min` | `1.42 Go` |
+| `abl-tau05` | 256 | 1 | `0.5` | `full` | `6.151` | `4.6796` | `0.6697` | `0.2796` | `-3.2921` | `3.5 min` | `1.42 Go` |
+| `abl-tau1` | 256 | 1 | `1.0` | `full` | `6.179` | `5.4327` | `0.6225` | `0.2391` | `-2.7925` | `3.5 min` | `1.42 Go` |
+| `abl-nocolor` | 256 | 1 | `0.2` | `no-color` | `5.505` | `2.0166` | `0.4590` | `0.1596` | `-3.8430` | `1.9 min` | `1.42 Go` |
+| `abl-nocrop` | 256 | 1 | `0.2` | `no-crop` | `6.021` | `1.6042` | `0.4332` | `0.0202` | `-3.9248` | `2.9 min` | `1.42 Go` |
+| `abl-b64` | 64 | 1 | `0.2` | `full` | `4.839` | `1.4962` | `0.6974` | `0.3501` | `-3.6699` | `3.7 min` | `0.82 Go` |
+| `abl-b64-acc4` | 64 | 4 | `0.2` | `full` | `4.839` | `1.5188` | `0.6940` | `0.3523` | `-3.6556` | `3.6 min` | `0.87 Go` |
+
+### Question 2
+Une température trop faible (0.05) rend le softmax trop pointu et concentre tout le gradient sur les négatifs difficiles, ce qui repousse brutalement les faux négatifs et dégrade le k-NN (0.6763) comme l'alignement (0.3767).
+
+Une température trop élevée (0.5 ou 1.0) aplatit le softmax et ne pénalise plus assez les négatifs difficiles, ce qui effondre l'uniformité (-2.7925 pour 1.0) et fait chuter le k-NN (0.6225).
+
+La perte finale ne permet pas de comparer deux températures car elle divise directement les logits par la température, ce qui modifie artificiellement l'échelle de la fonction de coût (0.7130 pour 0.05 contre 5.4327 pour 1.0) indépendamment de la qualité réelle des représentations.
+
+### Question 3
+Supprimer la distorsion de couleur fait chuter le k-NN de 0.7019 à 0.4590 malgré une perte finale plus basse (2.0166 contre 2.6971) et un meilleur alignement (0.1596).
+
+Supprimer le recadrage fait s'effondrer le k-NN à 0.4332 (presque au niveau de l'encodeur aléatoire) avec une perte finale très faible (1.6042) et un alignement quasi parfait (0.0202) car les deux vues partagent presque exactement les mêmes pixels.
+
+Sans distorsion de couleur, le réseau prend le raccourci de comparer simplement les histogrammes de couleurs entre deux vues d'une même image au lieu d'apprendre à reconnaître la forme et la sémantique de l'objet.
+
+### Question 4
+
+10 époques suffisent pour repérer un gros défaut (comme l'absence d'augmentations), mais ne suffisent pas pour être sûr du classement fin entre deux températures ou deux tailles de batch. 
+Il faudrait relancer les mêmes ablations de ex3 et ex3bis en poussant chaque entraînement à 500 époques complètes (avec un cosine decay adapté à 500 époques) et en évaluant leurs checkpoints finaux avec une sonde linéaire et un k-NN.À raison d'environ 51 minutes pour un run de 500 époques (temps de référence de l'enseignant), relancer les 8 configurations d'ablation coûterait environ 6 h 50 de temps GPU (soit $8 \times 51 \text{ min} \approx 408 \text{ min}$).
+
+### Question 5
+
+L'accumulation de gradients permet de retrouver un grand batch effectif pour l'optimisation mais elle n'augmente pas le nombre de paires négatives dans la perte InfoNCE. Pour limiter la mémoire GPU, la perte NT-Xent est calculée séparément sur chaque micro-batch de 64 images avant d'accumuler les gradients (loss.backward()). Chaque ancre n'est donc comparée qu'aux $2 \times 64 - 2 = 126$ négatifs de son propre micro-batch — ce que prouve directement loss_init = 4.839 ($\approx \log(127)$), identique à abl-b64 et bien inférieur à 6.217 ($\approx \log(511)$) pour abl-ref.Par conséquent sans interaction croisée entre les micro-batches, le modèle ne bénéficie pas de la richesse des 510 négatifs d'un vrai batch de 256.
+
+### Question 6
+
+Les runs complets durent environ 19 à 23 secondes par époque alors que les runs sans distorsion de couleur et sans recadrage descendent respectivement à environ 10,8 secondes et 19,6 secondes (soit 1,9 minute et 2,9 minutes au total contre 3,5 minutes pour la référence).
+
+Ces runs sont plus rapides car ils suppriment des transformations aléatoires coûteuses appliquées à la volée sur les images à chaque époque.
+
+On en déduit que l’entraînement est en partie limité par le processeur qui prépare et augmente les données plutôt que par le seul calcul du réseau sur le GPU.
