@@ -24,7 +24,7 @@ seed_everything(args.seed)
 device = get_device()
 encoder, head = load_cifar_encoder(args.kind, args.ckpt)
 encoder = encoder.to(device).to(memory_format=torch.channels_last)
-________                       # encodeur gelé
+encoder.requires_grad_(False)                       # encodeur gelé
 if head is not None:
     head = head.to(device).requires_grad_(False)
 
@@ -39,7 +39,7 @@ def linear_probe(f_tr, y_tr, f_te, y_te, epochs):
     mu, sd = f_tr.mean(0), f_tr.std(0) + 1e-6
     f_tr, f_te = ((f_tr - mu) / sd).to(device), ((f_te - mu) / sd).to(device)
     y_tr, y_te = y_tr.to(device), y_te.to(device)
-    clf = ________.to(device)
+    clf = nn.Linear(f_tr.size(1), 10).to(device)
     opt = torch.optim.AdamW(clf.parameters(), lr=1e-3, weight_decay=1e-4)
     g = torch.Generator(device="cpu").manual_seed(args.seed)
     for _ in range(epochs):
