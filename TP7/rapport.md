@@ -1,5 +1,7 @@
 # CI7 : Représentations contrastives
 
+Utilisation d'IA pour rédiger les réponses
+
 ## Exercice 0 
 
 En sortie j'ai : 
@@ -192,3 +194,94 @@ Sur la seconde graine (seed=1), l'écart entre ArcFace (0.4831) et le triplet (0
 Avec un taux d'apprentissage réduit à 3e-5, le triplet cesse de dégrader la représentation initiale (R@1 = 0.4772 contre 0.4784 pour imagenet, soit +1,13 pt par rapport à lr = 1e-4), tandis qu'ArcFace progresse régulièrement jusqu'à l'époque 15 et atteint 0.5039 en R@1 (+2,55 pts au-dessus d'imagenet, et supérieur sur tous les Recall@k).
 Réduire le lr limite l'oubli des poids ImageNet et retarde le sur-apprentissage, mais le gain global reste modeste (+2,55 pts), ce qui montre que le réglage des hyperparamètres n'est pas le verrou principal.
 L'apport du fine-tuning est limité par la très faible taille du jeu d'entraînement (seulement 4 672 images sur 80 espèces), par une référence ImageNet déjà très forte (ImageNet-1k contient déjà des dizaines d'espèces d'oiseaux) et par la compression de 512 à 128 dimensions. Pour aller plus loin, il faudrait geler le backbone au début (n'entraîner que la projection et les prototypes pendant quelques époques avant de dégeler), conserver une dimension d'embedding plus grande (256 ou 512), utiliser des augmentations plus fortes (distorsion de couleur) ou partir d'un encodeur plus riche (ResNet-50 ou ViT/DINOv2).
+
+## Exercice 5 
+
+### Question 1
+
+random : Toutes les classes sont uniformément mélangées dans un seul nuage sans structure sémantique ; seuls de légers regroupements liés aux couleurs dominantes de fond (ciel/mer vs herbe) apparaissent. </br>
+
+simclr-e30 : Une première séparation macroscopique émerge entre les véhicules (avion, bateau, auto, camion) et les animaux, mais les classes visuellement proches restent fortement intriquées (chat/chien, cerf/cheval, auto/camion, avion/oiseau). </br>
+
+teacher-ep500 : Les 10 classes forment des régions distinctes et cohérentes, bien que des zones de transition subsistent entre espèces morphologiquement voisines (chat/chien, cerf/cheval). </br>
+
+sup-e30 : Les 10 classes forment des îlots très compacts et nettement séparés les uns des autres, car l'entropie croisée optimise directement l'écartement maximal entre les 10 catégories. </br>
+
+Les métriques globales (k-NN ou sonde linéaire) indiquent combien d'images sont bien classées, mais masquent quelles paires de classes génèrent les erreurs (confusions sémantiques fines comme chat/chien plutôt que chat/camion) ainsi que la hiérarchie globale de l'espace (SimCLR organise naturellement les super-classes animaux vs véhicules, là où le modèle supervisé isole chaque classe indépendamment des autres).
+
+### Question 2
+
+Les voisinages locaux d'ArcFace sont plus purs et mieux séparés que ceux de la perte triplet (2 997 échecs en Recall@1 sur 5 924 requêtes pour ArcFace contre 3 171 pour le triplet). Lorsqu'ArcFace se trompe, les plus proches voisins appartiennent presque toujours au même genre ornithologique (par exemple, des sternes entre elles : Caspian Tern $\to$ Forster's/Arctic/Common Tern, ou des viréos entre eux), tandis que le triplet mélange plus fréquemment des familles éloignées (par exemple Blue headed Vireo associé à Cedar Waxwing ou House Wren).</br> 
+
+Les projections t-SNE et UMAP renormalisent localement les densités ; l'aire visuelle d'un amas à l'écran ne reflète donc pas sa variance réelle dans l'espace d'embeddings de dimension 128, c'est pourquoi il faut s'appuyer sur la pureté des voisinages plutôt que sur la taille des amas.
+
+### Question 3
+![failures_arcface.png](failures_arcface.png)
+![failures_arcface.png](failures_triplet.png)
+Les échecs observés proviennent principalement de confusions entre espèces morphologiquement très proches (comme les sternes ou les troglodytes), mais aussi de facteurs perturbateurs tels que les arrière-plans dominants (sol caillouteux), les poses atypiques en vol, les occultations par le feuillage, le dimorphisme sexuel ou encore la présence d'artefacts humains (main, nichoir). Ces erreurs s'expliquent par la perte de détails fins lors du redimensionnement en $224 \times 224$ et de la compression en dimension 128, ainsi que par la tendance du réseau à exploiter des raccourcis liés au décor ou à la couleur globale plutôt qu'aux traits anatomiques discriminants. Pour y remédier, il conviendrait d'augmenter la résolution d'entrée (par exemple à $448 \times 448$), de recadrer les images sur les boîtes englobantes des oiseaux et d'enrichir les augmentations (Random Erasing, ColorJitter, transformations géométriques et CutMix) tout en dégelant progressivement les couches profondes.
+
+### Question 4 
+t-SNE et UMAP ne préservent ni les distances globales ni la taille réelle des amas, restent très sensibles aux hyperparamètres et à l'aléa, et génèrent d'inévitables superpositions en projetant un espace de grande dimension en 2D.
+
+## Rapport final 
+
+### results_cub.csv
+
+| tag | loss | epochs | best_epoch | seed | margin | arc_s | arc_m | R1_val | R@1 | R@2 | R@4 | R@8 | R1_train_classes | total_min |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| imagenet | none | 0 | 0 | 0 | 0.2 | 30.0 | 0.3 | 0.8641 | 0.4784 | 0.6055 | 0.7326 | 0.8385 | 0.6098 | 0.2 |
+| triplet | triplet | 15 | 10 | 0 | 0.2 | 30.0 | 0.3 | 0.8607 | 0.4659 | 0.5908 | 0.711 | 0.8194 | 0.8048 | 1.5 |
+| arcface | arcface | 15 | 5 | 0 | 0.2 | 30.0 | 0.3 | 0.8691 | 0.4954 | 0.6193 | 0.7301 | 0.8309 | 0.8771 | 1.6 |
+| triplet-s1 | triplet | 15 | 5 | 1 | 0.2 | 30.0 | 0.3 | 0.8708 | 0.4683 | 0.5955 | 0.7223 | 0.8133 | 0.7429 | 1.5 |
+| arcface-s1 | arcface | 15 | 3 | 1 | 0.2 | 30.0 | 0.3 | 0.875 | 0.4831 | 0.6067 | 0.7232 | 0.8207 | 0.8046 | 1.6 |
+| arcface-m05 | arcface | 15 | 3 | 0 | 0.2 | 30.0 | 0.5 | 0.8607 | 0.4728 | 0.6004 | 0.7215 | 0.8209 | 0.8029 | 1.4 |
+| triplet-lr3e5 | triplet | 15 | 10 | 0 | 0.2 | 30.0 | 0.3 | 0.8624 | 0.4772 | 0.608 | 0.7338 | 0.8366 | 0.7436 | 1.4 |
+| arcface-lr3e5 | arcface | 15 | 15 | 0 | 0.2 | 30.0 | 0.3 | 0.8758 | 0.5039 | 0.6364 | 0.7473 | 0.8418 | 0.8735 | 1.9 |
+
+### results_eval.csv
+
+| tag | kind | ckpt_epoch | space | label_frac | knn | probe |
+|---|---|---|---|---|---|---|
+| random | random | — | h | 1.0 | 0.3901 | 0.4264 |
+| random | random | — | h | 0.1 | 0.3227 | 0.3774 |
+| random | random | — | h | 0.01 | 0.2489 | 0.2645 |
+| teacher-ep10 | simclr | 10 | h | 1.0 | 0.6687 | 0.7315 |
+| teacher-ep25 | simclr | 25 | h | 1.0 | 0.7034 | 0.7593 |
+| teacher-ep50 | simclr | 50 | h | 1.0 | 0.7264 | 0.77 |
+| teacher-ep100 | simclr | 100 | h | 1.0 | 0.714 | 0.7751 |
+| teacher-ep200 | simclr | 200 | h | 1.0 | 0.7503 | 0.7957 |
+| teacher-ep500 | simclr | 500 | h | 1.0 | 0.8753 | 0.8887 |
+| teacher-ep500 | simclr | 500 | h | 0.1 | 0.8576 | 0.8733 |
+| teacher-ep500 | simclr | 500 | h | 0.01 | 0.8088 | 0.807 |
+| teacher-ep500 | simclr | 500 | z | 0.1 | 0.8581 | 0.8638 |
+| teacher-ep500 | simclr | 500 | z | 0.01 | 0.8109 | 0.7957 |
+| sup-e30 | sup | 30 | h | 1.0 | 0.9271 | 0.927 |
+| sup-e30-frac10 | sup | 30 | h | 0.1 | 0.6382 | 0.6526 |
+| e30 | simclr | 30 | h | 1.0 | 0.78 | 0.811 |
+| e30 | simclr | 30 | h | 0.1 | 0.7405 | 0.7744 |
+| e30 | simclr | 30 | h | 0.01 | 0.6791 | 0.689 |
+| e30 | simclr | 30 | z | 1.0 | 0.7693 | 0.7612 |
+| e30 | simclr | 30 | z | 0.1 | 0.7367 | 0.7423 |
+| e30 | simclr | 30 | z | 0.01 | 0.6876 | 0.6531 |
+
+### results_simclr.csv
+
+| tag | epochs | batch | accum | tau | aug | seed | loss_init | loss_final | knn | align | uniform | epoch_s | total_min | peak_gb |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| e30 | 30 | 512 | 1 | 0.2 | full | 0 | 6.8997 | 3.0804 | 0.7804 | 0.2962 | -3.7672 | 14.2 | 8.3 | 2.64 |
+| abl-ref | 10 | 256 | 1 | 0.2 | full | 0 | 6.217 | 2.6971 | 0.7019 | 0.3566 | -3.6965 | 23.3 | 3.5 | 1.42 |
+| abl-tau005 | 10 | 256 | 1 | 0.05 | full | 0 | 8.1834 | 0.713 | 0.6763 | 0.3767 | -3.4433 | 19.3 | 3.5 | 1.42 |
+| abl-tau05 | 10 | 256 | 1 | 0.5 | full | 0 | 6.1509 | 4.6796 | 0.6697 | 0.2796 | -3.2921 | 21.5 | 3.5 | 1.42 |
+| abl-tau1 | 10 | 256 | 1 | 1.0 | full | 0 | 6.1792 | 5.4327 | 0.6225 | 0.2391 | -2.7925 | 17.5 | 3.5 | 1.42 |
+| abl-nocolor | 10 | 256 | 1 | 0.2 | no-color | 0 | 5.505 | 2.0166 | 0.459 | 0.1596 | -3.843 | 10.8 | 1.9 | 1.42 |
+| abl-nocrop | 10 | 256 | 1 | 0.2 | no-crop | 0 | 6.0211 | 1.6042 | 0.4332 | 0.0202 | -3.9248 | 19.6 | 2.9 | 1.42 |
+| abl-b64 | 10 | 64 | 1 | 0.2 | full | 0 | 4.8386 | 1.4962 | 0.6974 | 0.3501 | -3.6699 | 21.7 | 3.7 | 0.82 |
+| abl-b64-acc4 | 10 | 64 | 4 | 0.2 | full | 0 | 4.8386 | 1.5188 | 0.694 | 0.3523 | -3.6556 | 22.1 | 3.6 | 0.87 |
+
+### results_sup.csv
+
+| tag | epochs | label_frac | seed | test_acc | total_min |
+|---|---|---|---|---|---|
+| e30 | 30 | 1.0 | 0 | 0.926 | 3.8 |
+
+Il faut le recommander si les images appartiennent à un domaine spécialisé éloigné d'ImageNet (où les 5 000 étiquettes, soit 0,5 % du dataset, ne suffiraient pas à entraîner un modèle de zéro sans sur-apprentissage), tandis que sur des produits génériques il vaut mieux réutiliser directement un modèle déjà pré-entraîné. Il faut privilégier ArcFace sur les 5 000 images annotées (après initialisation pré-entraînée), car sa marge angulaire resserre plus efficacement les classes et surpasse de façon reproductible la perte triplet sur des catégories jamais vues. Le pré-entraînement auto-supervisé sur un million d'images est très coûteux (plusieurs dizaines à centaines d'heures-GPU en raison de la lenteur de convergence et des grands batchs requis), alors que l'affinage avec ArcFace sur 5 000 images ne prend que quelques minutes sur un seul GPU et l'inférence se réduit à une recherche k-NN cosinus quasi instantanée.
