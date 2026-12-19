@@ -21,11 +21,11 @@ def batch_hard_triplet(emb, labels, margin: float = 0.2):
     Renvoie la perte et la proportion d'ancres actives (coût non nul)."""
     z = F.normalize(emb, dim=1)
     d = (2 - 2 * z @ z.T).clamp_min(1e-12).sqrt()               # (N, N), d² = 2 − 2s
-    same = ________                  # même classe ?
+    same = labels.unsqueeze(0) == labels.unsqueeze(1)                  # même classe ?
     eye = torch.eye(len(z), dtype=torch.bool, device=z.device)
-    d_ap = d.masked_fill(________, float("-inf")).amax(dim=1)   # positif le plus loin
-    d_an = d.masked_fill(________, float("inf")).amin(dim=1)           # négatif le plus proche
-    losses = F.relu(________)
+    d_ap = d.masked_fill(~same | eye, float("-inf")).amax(dim=1)   # positif le plus loin
+    d_an = d.masked_fill(same, float("inf")).amin(dim=1)           # négatif le plus proche
+    losses = F.relu(d_ap - d_an + margin)
     return losses.mean(), (losses > 0).float().mean()
 
 
@@ -40,8 +40,8 @@ class ArcFaceHead(nn.Module):
         self.s, self.m = s, m
 
     def forward(self, emb, labels):
-        cos = F.linear(________, F.normalize(self.W, dim=1))   # (N, C) : cos θ_c
-        theta = torch.acos(cos.clamp(________))                   # éviter acos(±1)
+        cos = F.linear(F.normalize(emb, dim=1), F.normalize(self.W, dim=1))   # (N, C) : cos θ_c
+        theta = torch.acos(cos.clamp(-1.0 + 1e-6, 1.0 - 1e-6))                   # éviter acos(±1)
         target = F.one_hot(labels, cos.size(1)).bool()
-        logits = torch.where(target, ________, cos)
-        return F.cross_entropy(________, labels)                       # s = 1/τ
+        logits = torch.where(target, torch.cos(theta + self.m), cos)
+        return F.cross_entropy(self.s * logits, labels)                       # s = 1/τ

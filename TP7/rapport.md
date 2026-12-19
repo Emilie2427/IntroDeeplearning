@@ -147,3 +147,48 @@ Les runs complets durent environ 19 à 23 secondes par époque alors que les run
 Ces runs sont plus rapides car ils suppriment des transformations aléatoires coûteuses appliquées à la volée sur les images à chaque époque.
 
 On en déduit que l’entraînement est en partie limité par le processeur qui prépare et augmente les données plutôt que par le seul calcul du réseau sur le GPU.
+
+## Exercice 4
+
+### Question 1
+
+Triplet aléatoire : perte = 0.3534. Ce qui veut dire que cette relation n'est pas respectée (sinon la perte vaudrait 0) $$d_{ap} + 0{,}2 < d_{an}$$
+</br>
+Triplet classes séparées : perte = 0.0
+Dans ce test, chaque classe est placée sur un axe orthogonal distinct (torch.eye(128)). Toutes les images d'une même classe sont donc confondues ($d_{ap} = 0$), tandis que deux images de classes différentes sont orthogonales et séparées par une distance euclidienne $d_{an} = \sqrt{2} \approx 1{,}414$. Comme $d_{ap} - d_{an} + m = 0 - \sqrt{2} + 0{,}2 \approx -1{,}214 < 0$, la fonction $\max(0, \cdot)$ renvoie exactement 0.0 (aucun triplet actif). </br>
+ArcFace : perte = 13.4201, gradient fini = True
+
+| Modèle | Perte | `best_epoch` | `R1_val` | **Recall@1** | **Recall@2** | **Recall@4** | **Recall@8** | `R1_train_classes` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`imagenet`** | `none` | `0` | `0.8641` | `0.4784` | `0.6055` | `0.7326` | **`0.8385`** | `0.6098` |
+| **`triplet`** | `triplet` | `10` | `0.8607` | `0.4659` | `0.5908` | `0.7110` | `0.8194` | `0.8048` |
+| **`arcface`** | `arcface` | `5` | **`0.8691`** | **`0.4954`** | **`0.6193`** | **`0.7301`** | `0.8309` | **`0.8771`** |
+
+### Question 2
+
+![recall@1](recall@1_ex4.png)
+Époque du meilleur modèle (best_epoch) : Sur la courbe val/recall@1, ArcFace (rose) atteint son maximum très tôt à l'époque 5 (0.8691) avant de décroître continuellement jusqu'à 0.8364 à l'époque 15, tandis que le triplet (bleu) culmine à l'époque 10 (0.8607) avant de stagner autour de 0.8465. Dans les deux cas, poursuivre l'entraînement au-delà de ce pic provoque un sur-apprentissage sur les 80 espèces d'entraînement qui dégrade la généralisation aux classes inédites. </br>
+Évolution des ancres actives (train/active_frac) : La proportion d'ancres actives démarre proche de 1.0 car la projection initiale aléatoire ne respecte pas la marge m=0,2 puis diminue progressivement à mesure que le réseau sépare les espèces d'entraînement. Elle se stabilise toutefois sur un plateau non nul car la sélection batch-hard et les augmentations génèrent en permanence des paires difficiles violant encore la marge.
+
+### Question 3
+R1_train_classes de 0.6098 (ImageNet) à 0.8048 (triplet) et 0.8771 (ArcFace) sur les 80 espèces vues, tandis que le R@1 sur les 100 espèces de test plafonne à 0.4659 et 0.4954, et que R1_val reste élevé (0.8607 et 0.8691) car la recherche ne porte que sur 20 espèces.
+L'écart entre R1_train_classes et R@1 de test mesure le sur-apprentissage aux classes vues (le modèle apprend des traits spécifiques aux 80 espèces d'entraînement qui ne généralisent pas), tandis que l'écart avec R1_val reflète la difficulté combinatoire liée au nombre de classes candidates (20 en validation contre 100 en test).
+La perte d'entraînement continue de baisser jusqu'à l'époque 15 en resserrant les 80 classes connues, alors que la capacité à séparer de nouvelles espèces (R1_val) commence à se dégrader dès l'époque 5 pour ArcFace et l'époque 10 pour le triplet.
+
+### Question 4
+
+Le recouvrement biaise la comparaison en faveur d'imagenet (qui a déjà vu certaines images de test lors de son pré-entraînement et risque donc d'avoir un score artificiellement gonflé) et complique aussi l'interprétation des modèles fine-tunés (triplet et arcface), qui partent de ces mêmes poids et risquent l'oubli catastrophique sur ces images déjà mémorisées.
+
+Tous les scores de généralisation calculés à partir de ce backbone pré-entraîné — à savoir les Recall@k de test et R1_val pour imagenet, triplet et arcface — sont potentiellement surestimés sur le sous-ensemble d'images communes aux deux jeux de données.
+
+Il faudrait soit filtrer et retirer du jeu de test (et de validation) de CUB-200 toutes les images présentes dans ImageNet-1k, soit repartir d'un encodeur pré-entraîné sur un jeu de données sans chevauchement (ou entraîné de zéro / par auto-supervision sur un corpus disjoint).
+
+### Question 5
+
+Sur la seconde graine (seed=1), l'écart entre ArcFace (0.4831) et le triplet (0.4683) est de +1,48 pt (et de +2,95 pts sur seed=0, soit +2,22 pts en moyenne), ce qui reste strictement supérieur à l'écart entre deux graines d'une même méthode (0,24 pt pour le triplet et 1,23 pt pour ArcFace).L'avantage d'ArcFace sur la perte triplet batch-hard est robuste et reproductible d'une graine à l'autre, et ne relève pas d'un simple artefact d'initialisation aléatoire. D'après la validation, on retient arc_m = 0.3 (R1_val = 0.8691 à l'époque 5) plutôt que arc_m = 0.5 (R1_val = 0.8607 dès l'époque 3), un choix confirmé sur le test (0.4954 contre 0.4728) car une marge angulaire de $0{,}5\text{ rad}$ ($\approx 29^\circ$) contraint trop violemment les 80 classes d'entraînement et accélère le sur-apprentissage.
+
+### Question 6 
+
+Avec un taux d'apprentissage réduit à 3e-5, le triplet cesse de dégrader la représentation initiale (R@1 = 0.4772 contre 0.4784 pour imagenet, soit +1,13 pt par rapport à lr = 1e-4), tandis qu'ArcFace progresse régulièrement jusqu'à l'époque 15 et atteint 0.5039 en R@1 (+2,55 pts au-dessus d'imagenet, et supérieur sur tous les Recall@k).
+Réduire le lr limite l'oubli des poids ImageNet et retarde le sur-apprentissage, mais le gain global reste modeste (+2,55 pts), ce qui montre que le réglage des hyperparamètres n'est pas le verrou principal.
+L'apport du fine-tuning est limité par la très faible taille du jeu d'entraînement (seulement 4 672 images sur 80 espèces), par une référence ImageNet déjà très forte (ImageNet-1k contient déjà des dizaines d'espèces d'oiseaux) et par la compression de 512 à 128 dimensions. Pour aller plus loin, il faudrait geler le backbone au début (n'entraîner que la projection et les prototypes pendant quelques époques avant de dégeler), conserver une dimension d'embedding plus grande (256 ou 512), utiliser des augmentations plus fortes (distorsion de couleur) ou partir d'un encodeur plus riche (ResNet-50 ou ViT/DINOv2).
