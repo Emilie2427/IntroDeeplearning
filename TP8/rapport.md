@@ -143,3 +143,37 @@ Sur-sélection (k = 2323) : 10 voisins demandés plus 2313 films vus au maximum 
 
 Échelle : 3706 films tiennent en mémoire et en calcul exhaustif ; sur 10 000 000 d'articles, le produit scalaire exhaustif devient trop lent et trop coûteux en mémoire. </br>
 
+## Exercice 4
+
+### Question 1 
+
+| Perte | NDCG@10 | Recall@10 | Popularité moyenne (`avg_pop`) |
+| --- | --- | --- | --- |
+| BCE | 0.0326 ± 0.0012 | 0.0680 ± 0.0022 | 0.2232 ± 0.0014 |
+| BPR | 0.0309 ± 0.0002 | 0.0635 ± 0.0004 | 0.1699 ± 0.0004 |
+| Softmax (`sm`) | 0.0206 ± 0.0003 | 0.0447 ± 0.0018 | 0.0482 ± 0.0016 |
+| Softmax + logQ (`sm-logq`) | 0.0396 ± 0.0002 | 0.0807 ± 0.0023 | 0.1948 ± 0.0001 |
+
+L'écart entre les pertes dépasse nettement l'écart entre les graines
+
+### Question 2 
+
+BCE et BPR : 1 seul négatif tiré uniformément par positif.</br>
+Softmax in-batch (sm et sm-logq) : $B - 1 = 1023$ négatifs par positif (hors doublons dans le batch de taille 1024). </br>
+
+Comparer l'ancre à un seul négatif donne un signal faible et une convergence lente. C'est le cas de BCE (NDCG@10 = 0.0326) et BPR (NDCG@10 = 0.0309). Or plus le batch fournit de négatifs, plus la tâche est discriminante et meilleure est la représentation sur l'hypersphère. De plus, le gradient de InfoNCE pondère chaque négatif par $\frac{1}{\tau} p_{ik}$ (diapositive 38) : avec $\tau = 0{,}1$, la perte concentre le gradient sur les négatifs les plus difficiles du batch sans minage explicite.
+
+Les négatifs in-batch suivent la fréquence des interactions : sans correction (sm), les films populaires sont sur-représentés comme négatifs et trop repoussés (NDCG@10 = 0.0206). Avec la correction logQ (sm-logq), ce biais est compensé et le grand nombre de négatifs du batch (1023) donne le meilleur score (NDCG@10 = 0.0396).
+
+### Question 3
+
+![courbe](4_4.png)
+Sur les trois graines (tt_bpr, tt_bpr-s1, tt_bpr-s2), les courbes sont superposées. La part de paires faciles monte de 0,09 à l'époque 1 à 0,27 à l'époque 2, puis atteint un plateau à 0,352–0,353 dès l'époque 10 et jusqu'à l'époque 20. </br>
+le négatif $j$ est tiré uniformément dans tout le catalogue. Le modèle sépare rapidement les films vus des films aléatoires : l'écart $s_{ui} - s_{uj}$ devient grand et $\sigma(s_{ui} - s_{uj})$ dépasse 0,99 sur environ 35 % des paires. </br>
+il faudrait miner des négatifs difficiles ou semi-difficiles dans le batch ou omparer chaque positif à tous les négatifs du batch via la softmax in-batch avec correction logQ. 
+
+
+### Question 4
+
+Oui, le classement des quatre pertes est le même avec HR@10_s100 que sur tout le catalogue (R@10 et NDCG@10), mais les écarts entre modèles sont écrasés. </br>
+L'évaluation sur 100 négatifs tirés uniformément ne préserve pas nécessairement l'ordre des modèles obtenu sur tout le catalogue. Un modèle qui place la cible autour du rang 50–200 (comme sm ou bpr) peut obtenir un HR@10_s100 proche d'un modèle qui la place dans le top 10, ce qui masque ou inverse les écarts réels entre pertes.
