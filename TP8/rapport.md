@@ -50,3 +50,40 @@ Effet sur l'évaluation : le seuil >= 4 mesure la prédiction d'un film aimé, r
 
 Ainsi garder toutes les notes (>= 1) permet de conserver 6040 utilisateurs, 3706 films, 988129 interactions d'entraînement et un minimum de 20 interactions par utilisateur, ce qui préserve le protocole llo et l'évaluation en retour implicite.
 
+## Exercice 2
+
+### Question 1
+
+Recall@10 : 0.0353 </br>
+
+NDCG@10 : 0.0173 </br>
+
+Recall@20 : 0.0636 </br>
+
+NDCG@20 : 0.0244 </br>
+
+![Résultat](2_1.png)
+
+### Question 2
+
+Le HR@10_s100 est à 0.4363 contre 0.0353 en Recall@10 sur tout le catalogue, soit un écart d'environ 0.401, soit plus de 12× plus élevé. </br>
+L'écart entre 0.4363 et 0.0353 vient de la taille de l'échantillon (100 négatifs tirés uniformément au lieu de 3 706 films) : des films classés 50ᵉ, 200ᵉ ou 400ᵉ sur tout le catalogue ont une forte probabilité d'entrer dans le top 10 d'un tirage de 100 négatifs, ce qui gonfle HR@10_s100 et fausse la comparaison.
+
+### Question 3
+R@10 passe  de 0.0353 à 0.0164, NDCG@10 de 0.0173 à 0.0085, R@20 de 0.0636 à 0.0363, NDCG@20 de 0.0244 à 0.0135. </br>
+Parce que sans masquer l'historique, le top-k global est monopolisé par les films les plus vus que l'utilisateur a déjà notés. Ces doublons occupent les premières places et évincent le film cible de test.
+
+### Question 4
+
+Pour --ties pessimistic, on place le film cible après tous ceux qui ont le même score (scores >= t). Comme 3 705 films sont à égalité avec lui, son rang devient grand (~3 705) : il n'est jamais dans le top 10, c'est pourquoi tous les scores sont à 0. </br>
+
+Pour --ties optimistic, on ne compte que les films strictement meilleurs (scores > t). Comme personne n'a un score supérieur à 0, son rang vaut 0 (1ᵉʳ) :  tous ses scores sont à 1. 
+
+### Question 5
+Popularité moyenne : 0.4163  </br>
+Couverture : 0.0534 seuls 5,34 % du catalogue sont recommandés. </br>
+$\Delta\text{GAP}$ par groupe :</br>
+Niche (dGAP_N) : 2.8355 </br>
+Divers (dGAP_D) : 1.6637 </br>
+Blockbuster (dGAP_B) : 1.0338 </br>
+

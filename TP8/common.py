@@ -50,7 +50,7 @@ def seen_mask(data: dict, stage: str) -> torch.Tensor:
     seen = torch.zeros(U, I + 1, dtype=torch.bool, device=data["train_u"].device)
     seen[data["train_u"], data["train_i"]] = True
     if stage == "test":
-        seen[________, ________] = True
+        seen[data["val_u"], data["val_i"]] = True
         seen[data["gap_u"], data["gap_i"]] = True
     seen[:, 0] = True
     return seen
@@ -90,7 +90,7 @@ class TwoTower(nn.Module):
         x = self.user_emb(u)
         if self.use_feats:
             x = self.user_mlp(torch.cat([x, self.uf[u]], dim=-1))
-        return F.normalize(x, dim=________)
+        return F.normalize(x, dim=-1)
 
     def item(self, i):
         x = self.item_emb(i)
@@ -100,7 +100,7 @@ class TwoTower(nn.Module):
 
     def score(self, u, i):
         """Logit s(u, i) = φ̂(u) · ψ̂(i) / τ, pour des paires (u, i) de même taille."""
-        return (self.user(u) * self.item(i)).sum(-1) / ________
+        return (self.user(u) * self.item(i)).sum(-1) / self.tau
 
     @torch.no_grad()
     def all_embeddings(self, n_users, n_items):
@@ -115,10 +115,10 @@ def rank_of_target(scores, seen, target, ties="pessimistic"):
     """Rang (0 = en tête) du film cible parmi les films non vus, pour un bloc d'utilisateurs.
 
     scores, seen : (b, n_items + 1) ; target : (b,). Les ex aequo comptent contre le modèle."""
-    scores = scores.masked_fill(________, float("-inf"))                  # filtrer les déjà vus
-    t = scores.gather(1, ________)                              # score du film cible
+    scores = scores.masked_fill(seen, float("-inf"))                  # filtrer les déjà vus
+    t = scores.gather(1, target.unsqueeze(1))                         # score du film cible
     if ties == "pessimistic":
-        rank = (scores ________ t).sum(1) - 1                                 # la cible elle-même est comptée une fois
+        rank = (scores >= t).sum(1) - 1                               # la cible elle-même est comptée une fois
     else:
         rank = (scores > t).sum(1)                                      # optimiste : ex aequo ignorés
     # Un score NaN rend toutes les comparaisons fausses : sans ce garde-fou, la cible serait « en tête ».
@@ -158,7 +158,7 @@ def evaluate(score_fn, seen, users, targets, ks=KS, ties="pessimistic", filter_s
     for k in ks:
         hit = (rank < k).float()
         out[f"R@{k}"] = hit.mean().item()
-        out[f"NDCG@{k}"] = (hit / torch.log2(________)).mean().item()
+        out[f"NDCG@{k}"] = (hit / torch.log2(rank.float() + 2)).mean().item()
     out["rank"] = rank
     out["lists"] = torch.cat(lists) if lists else None
     return out
@@ -191,7 +191,7 @@ def popularity_metrics(lists, users, pg, n_items):
     """Popularité moyenne, couverture, part de films populaires et ΔGAP par groupe, pour des listes top-k."""
     pi_rec = pg["pi"][lists]                                             # (n, k)
     out = {"avg_pop": pi_rec.mean().item(),
-           "coverage": torch.unique(lists).numel() / ________,
+           "coverage": torch.unique(lists).numel() / n_items,
            "pct_popular": pg["popular"][lists].float().mean().item()}
     gap_r = pi_rec.mean(1)
     for g, name in enumerate(("N", "D", "B")):
