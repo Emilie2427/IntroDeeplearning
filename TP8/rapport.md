@@ -177,3 +177,124 @@ il faudrait miner des négatifs difficiles ou semi-difficiles dans le batch ou o
 
 Oui, le classement des quatre pertes est le même avec HR@10_s100 que sur tout le catalogue (R@10 et NDCG@10), mais les écarts entre modèles sont écrasés. </br>
 L'évaluation sur 100 négatifs tirés uniformément ne préserve pas nécessairement l'ordre des modèles obtenu sur tout le catalogue. Un modèle qui place la cible autour du rang 50–200 (comme sm ou bpr) peut obtenir un HR@10_s100 proche d'un modèle qui la place dans le top 10, ce qui masque ou inverse les écarts réels entre pertes.
+
+## Exercice 5 
+
+### Question 1
+
+| Modèle | R@10 | NDCG@10 | HR@10_s100 | avg_pop | coverage |
+| --- | --- | --- | --- | --- | --- |
+| `pop` (ex2) | 0.0353 | 0.0173 | 0.4363 | 0.4163 | 0.0534 |
+| `sm-logq-feat` (ex3) | 0.0823 | 0.0409 | 0.6944 | 0.1927 | 0.5820 |
+| `sasrec` (`ce`) | 0.3265 | 0.1896 | 0.8281 | 0.1307 | 0.6924 |
+
+![courbe](5_1.png)
+
+### Question 2
+
+Sans ordre (shuffled), R@10 chute de 0.3265 à 0.0728 (perte de 0.2537 point, soit 87 % du gain de SASRec par rapport à pop, et 100 % du gain par rapport au Two-Tower sm-logq-feat à 0.0823). </br>
+
+Le NDCG@10 chute de 0.1896 à 0.0365 (perte de 0.1531 point, soit 89 % du gain par rapport à pop). </br>
+
+L'ordre interne de ces interactions à date égale dépend du tri du fichier et ne reflète pas toujours l'ordre réel de visionnage, ce qui introduit du bruit dans la séquence ce qui explique qu'on ait de moins bons résultats. 
+
+### Question 3 
+
+Perte époque 1 : quasi identique (7.6632 pour padmask contre 7.6635 pour ce). </br>
+
+Métriques de test : padmask s'arrête à l'époque 1 avec R@10 = 0.0091, NDCG@10 = 0.0045, HR@10_s100 = 0.0974, coverage = 0.0545, R@20_tail = 0.0, contre R@10 = 0.3265 et NDCG@10 = 0.1896 pour ce. </br>
+
+Mode entraînement (train) : NaN : False (norme de sortie 4.005 sur CPU, 4.467 sur CUDA).  </br>
+
+Mode évaluation (eval) : NaN : True sur la ligne 0 (séquence avec remplissage à gauche aux positions [0, 1, 2, 3, 4, 5], norme nan), et NaN : False sur la ligne 1 (séquence sans remplissage).  </br>
+
+Pour une séquence complétée à gauche, la position 0 est une position de remplissage (seq == 0). Le masque causal lui interdit de regarder à droite (j > 0), et src_key_padding_mask lui interdit de regarder les positions de remplissage (0 à 5). La ligne 0 de l'attention a donc toutes ses clés masquées (-inf sur toute la ligne). En mode eval la softmax de -inf partout produit 0/0 = NaN, qui se propage à toutes les positions suivantes de la séquence (dont la position -1 utilisée pour évaluer l'utilisateur). </br>
+
+Pour les utilisateurs ayant au moins un zéro de remplissage à gauche (la majorité), tous les scores scores[u] valent NaN. </br>
+
+Dans rank_of_target (common.py), la dernière ligne remplace les rangs non finis (NaN) par le rang maximal (n_items), ce qui donne un rappel nul sur tous les utilisateurs avec padding. Seuls les utilisateurs ayant une séquence pleine (L = 200 films, sans zéro à gauche, comme la ligne 1) obtiennent des scores finis, d'où le faible R@10 = 0.0091. </br>
+
+Sans la dernière ligne de rank_of_target : en PyTorch/NumPy, toute comparaison avec NaN (scores > target_score ou scores >= target_score) renvoie False (0). Les utilisateurs à scores NaN auraient donc un rang égal à 0 (1ᵉʳ rang) et un rappel artificiel de 1.0, ce qui gonflerait faussement les métriques. </br>
+
+### Question 4 
+
+retrieve_faiss.py indique listes identiques à torch.topk : 1.0000 des utilisateurs et Recall@10 FAISS 0.3265 (identique au R@10 = 0.3265 de results_sasrec.csv). </br>
+
+À l'inférence, la requête est fixée pour un utilisateur $u$ : $\phi(u)$ est un vecteur constant tandis que $j$ varie sur tout le catalogue.Le classement des films $j$ dépend du produit scalaire $\phi(u) \cdot e_j$ (où $e_j = \text{item.weight}[j]$), qui inclut la norme $\Vert{}e_j\Vert{}$ apprise par le modèle (souvent liée à la popularité).IndexFlatIP calcule exactement le produit scalaire brut $q \cdot x_j$ sans imposer de normalisation : il reproduit donc l'ordre exact de torch.topk sur $\phi(u) \cdot e_j$.
+
+
+## Rapport final 
+
+### results_baselines.csv
+
+| tag | model | split | R@10 | NDCG@10 | R@20 | NDCG@20 | HR@10_s100 | avg_pop | coverage | pct_popular | dGAP_N | dGAP_D | dGAP_B | R@20_tail |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| pop | pop | llo | 0.0353 | 0.0173 | 0.0636 | 0.0244 | 0.4363 | 0.4163 | 0.0534 | 1.0 | 2.8355 | 1.6637 | 1.0338 | 0.0 |
+| pop-global | pop | global | 0.0568 | 0.0309 | 0.0949 | 0.0405 | 0.4805 | 0.34 | 0.0399 | 1.0 | 8.9161 | 1.7078 | 1.0589 | 0.0 |
+
+### results_sasrec.csv
+
+| tag | model | split | loss | shuffle | padding_mask | dim | max_len | seed | best_epoch | NDCG10_val | train_min | R@10 | NDCG@10 | R@20 | NDCG@20 | HR@10_s100 | avg_pop | coverage | pct_popular | dGAP_N | dGAP_D | dGAP_B | R@20_tail |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ce | sasrec | llo | ce-full | 0 | 0 | 64 | 200 | 0 | 200 | 0.201 | 1.17 | 0.3238 | 0.1899 | 0.43 | 0.2167 | 0.8295 | 0.1298 | 0.6962 | 0.6543 | -0.1996 | -0.1655 | -0.1711 | 0.3415 |
+| shuffled | sasrec | llo | ce-full | 1 | 0 | 64 | 200 | 0 | 120 | 0.0388 | 1.2 | 0.0727 | 0.0364 | 0.1253 | 0.0495 | 0.6869 | 0.1904 | 0.6811 | 0.8105 | -0.0174 | 0.2232 | 0.3164 | 0.0484 |
+| padmask | sasrec | llo | ce-full | 0 | 1 | 64 | 200 | 0 | 1 | 0.0049 | 0.01 | 0.0091 | 0.0045 | 0.0157 | 0.0062 | 0.0974 | 0.166 | 0.0545 | 0.6936 | 1.1047 | 0.0767 | -0.5174 | 0.0 |
+| ce | sasrec | llo | ce-full | 0 | 0 | 64 | 200 | 0 | 200 | 0.2013 | 1.09 | 0.3265 | 0.1896 | 0.4311 | 0.2161 | 0.8281 | 0.1307 | 0.6924 | 0.6602 | -0.1875 | -0.1592 | -0.169 | 0.3394 |
+| shuffled | sasrec | llo | ce-full | 1 | 0 | 64 | 200 | 0 | 165 | 0.039 | 1.09 | 0.0728 | 0.0365 | 0.1237 | 0.0492 | 0.6912 | 0.1892 | 0.7024 | 0.8106 | -0.0036 | 0.2179 | 0.2922 | 0.0444 |
+| padmask | sasrec | llo | ce-full | 0 | 1 | 64 | 200 | 0 | 1 | 0.0049 | 0.01 | 0.0091 | 0.0045 | 0.0157 | 0.0062 | 0.0974 | 0.166 | 0.0545 | 0.6936 | 1.1047 | 0.0767 | -0.5174 | 0.0 |
+| ce-global | sasrec | global | ce-full | 0 | 0 | 64 | 200 | 0 | 175 | 0.0598 | 0.95 | 0.0593 | 0.0291 | 0.1051 | 0.0405 | 0.5619 | 0.1013 | 0.4727 | 0.6215 | 1.7484 | -0.2328 | -0.1933 | 0.0652 |
+
+### results_tt.csv
+
+| tag | model | split | loss | logq | features | tau | dim | seed | best_epoch | NDCG10_val | train_min | R@10 | NDCG@10 | R@20 | NDCG@20 | HR@10_s100 | avg_pop | coverage | pct_popular | dGAP_N | dGAP_D | dGAP_B | R@20_tail |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sm | two-tower | llo | softmax | 0 | 0 | 0.1 | 64 | 0 | 5 | 0.0265 | 0.41 | 0.0434 | 0.0204 | 0.0808 | 0.0297 | 0.5205 | 0.0493 | 0.9957 | 0.2325 | -0.8794 | -0.7393 | -0.4652 | 0.105 |
+| sm-logq | two-tower | llo | softmax | 1 | 0 | 0.1 | 64 | 0 | 16 | 0.0444 | 0.37 | 0.079 | 0.0394 | 0.1387 | 0.0544 | 0.7008 | 0.1948 | 0.5626 | 0.8616 | 0.1339 | 0.2549 | 0.2732 | 0.0533 |
+| sm-logq-feat | two-tower | llo | softmax | 1 | 1 | 0.1 | 64 | 0 | 20 | 0.0463 | 0.7 | 0.0823 | 0.0409 | 0.1386 | 0.0551 | 0.6944 | 0.1927 | 0.582 | 0.8501 | 0.1411 | 0.2396 | 0.2523 | 0.057 |
+| sm-logq-t05 | two-tower | llo | softmax | 1 | 0 | 0.05 | 64 | 0 | 18 | 0.0426 | 0.36 | 0.0775 | 0.0375 | 0.1358 | 0.0521 | 0.6656 | 0.1814 | 0.6603 | 0.8108 | 0.047 | 0.1658 | 0.1964 | 0.0562 |
+| bce | two-tower | llo | bce | 0 | 0 | 0.1 | 64 | 0 | 20 | 0.037 | 0.59 | 0.0695 | 0.0334 | 0.1174 | 0.0453 | 0.6753 | 0.2222 | 0.4895 | 0.9065 | 0.4518 | 0.4247 | 0.3854 | 0.0273 |
+| bpr | two-tower | llo | bpr | 0 | 0 | 0.1 | 64 | 0 | 20 | 0.0359 | 0.54 | 0.0632 | 0.0307 | 0.1132 | 0.0432 | 0.6543 | 0.1696 | 0.5861 | 0.8237 | -0.0544 | 0.0789 | 0.1603 | 0.0468 |
+| bce-s1 | two-tower | llo | bce | 0 | 0 | 0.1 | 64 | 1 | 13 | 0.0358 | 0.58 | 0.0664 | 0.0317 | 0.1184 | 0.0447 | 0.6626 | 0.2242 | 0.4811 | 0.9136 | 0.5446 | 0.4317 | 0.371 | 0.0265 |
+| bpr-s1 | two-tower | llo | bpr | 0 | 0 | 0.1 | 64 | 1 | 20 | 0.0357 | 0.56 | 0.0637 | 0.031 | 0.1154 | 0.044 | 0.6513 | 0.1701 | 0.5866 | 0.8264 | -0.0326 | 0.0799 | 0.1588 | 0.0391 |
+| sm-s1 | two-tower | llo | softmax | 0 | 0 | 0.1 | 64 | 1 | 12 | 0.0251 | 0.46 | 0.0459 | 0.0208 | 0.0821 | 0.0299 | 0.53 | 0.047 | 0.9906 | 0.2175 | -0.8816 | -0.7542 | -0.4839 | 0.1099 |
+| sm-logq-s1 | two-tower | llo | softmax | 1 | 0 | 0.1 | 64 | 1 | 17 | 0.0463 | 0.48 | 0.0823 | 0.0397 | 0.1401 | 0.0542 | 0.6967 | 0.1947 | 0.5602 | 0.8619 | 0.1311 | 0.2578 | 0.2663 | 0.0529 |
+| bce-s2 | two-tower | llo | bce | 0 | 0 | 0.1 | 64 | 2 | 14 | 0.0352 | 0.49 | 0.0626 | 0.03 | 0.1093 | 0.0418 | 0.6584 | 0.2216 | 0.4879 | 0.9109 | 0.4561 | 0.4195 | 0.3795 | 0.0269 |
+| bpr-s2 | two-tower | llo | bpr | 0 | 0 | 0.1 | 64 | 2 | 20 | 0.0345 | 0.52 | 0.0621 | 0.0318 | 0.1127 | 0.0445 | 0.6497 | 0.1695 | 0.5893 | 0.8198 | -0.0495 | 0.0833 | 0.146 | 0.0456 |
+| sm-s2 | two-tower | llo | softmax | 0 | 0 | 0.1 | 64 | 2 | 8 | 0.0261 | 0.44 | 0.0419 | 0.0206 | 0.077 | 0.0294 | 0.5265 | 0.0478 | 0.997 | 0.2219 | -0.88 | -0.7488 | -0.4789 | 0.1062 |
+| sm-logq-s2 | two-tower | llo | softmax | 1 | 0 | 0.1 | 64 | 2 | 19 | 0.046 | 0.47 | 0.0816 | 0.0397 | 0.1401 | 0.0543 | 0.6985 | 0.1951 | 0.5615 | 0.8656 | 0.1494 | 0.2562 | 0.2691 | 0.0513 |
+| sm-logq-global | two-tower | global | softmax | 1 | 0 | 0.1 | 64 | 0 | 5 | 0.0294 | 0.34 | 0.0398 | 0.0193 | 0.0746 | 0.028 | 0.4559 | 0.1431 | 0.6082 | 0.7654 | 0.6259 | 0.2892 | 0.2913 | 0.0109 |
+
+### Question 1
+
+| Modèle / run | Split | R@10 | NDCG@10 | R@20 | NDCG@20 | HR@10_s100 | avg_pop | coverage | dGAP_N | dGAP_D | dGAP_B | Durée (min) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `pop` (ex2) | `llo` | 0.0353 | 0.0173 | — | — | 0.4363 | 0.4163 | 0.0534 | 2.8355 | 1.6637 | 1.0338 | — |
+| `sm` | `llo` | 0.0434 | 0.0204 | 0.0808 | 0.0297 | 0.5205 | 0.0493 | 0.9957 | -0.8794 | -0.7393 | -0.4652 | 0.41 |
+| `sm-logq` | `llo` | 0.0790 | 0.0394 | 0.1387 | 0.0544 | 0.7008 | 0.1948 | 0.5626 | 0.1339 | 0.2549 | 0.2732 | 0.37 |
+| `sm-logq-feat` | `llo` | 0.0823 | 0.0409 | 0.1386 | 0.0551 | 0.6944 | 0.1927 | 0.5820 | 0.1411 | 0.2396 | 0.2523 | 0.70 |
+| `sm-logq-t05` | `llo` | 0.0775 | 0.0375 | 0.1358 | 0.0521 | 0.6656 | 0.1814 | 0.6603 | 0.0470 | 0.1658 | 0.1964 | 0.36 |
+| `bce` | `llo` | 0.0695 | 0.0334 | 0.1174 | 0.0453 | 0.6753 | 0.2222 | 0.4895 | 0.4518 | 0.4247 | 0.3854 | 0.59 |
+| `bpr` | `llo` | 0.0632 | 0.0307 | 0.1132 | 0.0432 | 0.6543 | 0.1696 | 0.5861 | -0.0544 | 0.0789 | 0.1603 | 0.54 |
+| `sasrec` (`ce`) | `llo` | 0.3265 | 0.1896 | 0.4311 | 0.2161 | 0.8281 | 0.1307 | 0.6924 | -0.1875 | -0.1592 | -0.1690 | 1.09 |
+| `sasrec` (`shuffled`) | `llo` | 0.0728 | 0.0365 | 0.1237 | 0.0492 | 0.6912 | 0.1892 | 0.7024 | -0.0036 | 0.2179 | 0.2922 | 1.09 |
+| `sasrec` (`padmask`) | `llo` | 0.0091 | 0.0045 | 0.0157 | 0.0062 | 0.0974 | 0.1660 | 0.0545 | 1.1047 | 0.0767 | -0.5174 | 0.01 |
+| `pop-global` | `global` | 0.0568 | 0.0309 | 0.0949 | 0.0405 | 0.4805 | 0.3400 | 0.0399 | 8.9161 | 1.7078 | 1.0589 | — |
+| `sm-logq-global` | `global` | 0.0398 | 0.0193 | 0.0746 | 0.0280 | 0.4559 | 0.1431 | 0.6082 | 0.6259 | 0.2892 | 0.2913 | 0.34 |
+| `sasrec` (`ce-global`) | `global` | 0.0593 | 0.0291 | 0.1051 | 0.0405 | 0.5619 | 0.1013 | 0.4727 | 1.7484 | -0.2328 | -0.1933 | 0.95 |
+
+### Question 2
+
+Modèles qui amplifient la popularité ($\Delta\text{GAP} > 0$) : </br>
+pop (dGAP_N = 2.8355, dGAP_D = 1.6637, dGAP_B = 1.0338), bce (0.4518, 0.4247, 0.3854), sm-logq (0.1339, 0.2549, 0.2732) et sm-logq-feat (0.1411, 0.2396, 0.2523) amplifient la popularité sur les trois groupes. </br>
+bpr amplifie la popularité pour les groupes divers (0.0789) et blockbuster (0.1603), mais la réduit pour le groupe niche (-0.0544). </br>
+sm sans correction logQ réduit la popularité sur tous les groupes (-0.8794, -0.7393, -0.4652).</br>
+
+Meilleur modèle en NDCG (sasrec ce) : </br>
+En llo, sasrec (NDCG@10 = 0.1896) n'amplifie pas la popularité : ses $\Delta\text{GAP}$ sont négatifs sur les trois groupes (dGAP_N = -0.1875, dGAP_D = -0.1592, dGAP_B = -0.1690), mais il n'est pas le moins biaisé en valeur absolue (sa couverture vaut 0.6924 contre 0.9957 pour sm). </br>
+En global, sasrec (ce-global) réduit la popularité pour les groupes divers (-0.2328) et blockbuster (-0.1933), mais l'amplifie pour le groupe niche (1.7484, dû aux utilisateurs sans historique d'entraînement).
+
+### Question 4 
+le classement en HR@10_s100 n'est pas identique au classement sur tout le catalogue. Il y a notamment une inversion entre sm-logq et sm-logq-feat (llo). Sur tout le catalogue, sm-logq-feat bat sm-logq (R@10 = 0.0823 contre 0.0790, NDCG@10 = 0.0409 contre 0.0394), alors qu'en HR@10_s100, sm-logq passe devant (0.7008 contre 0.6944).
+
+### Question 5
+L'architecture comporte trois étages. Le premier étage récupère les candidats avec SASRec et Two-Tower. Il utilise l'entropie croisée sur le catalogue ou la softmax corrigée par logQ. Il tire des négatifs dans le batch, des négatifs durs et applique logQ. Il interroge un index FAISS IVF PQ/SQ sur 10 millions d'articles. Le deuxième étage classe les candidats avec un réseau de croisement entraîné par BCE, BPR ou entropie croisée. Le troisième étage filtre les vidéos déjà vues, vérifie les droits et impose la diversité. L'évaluation hors ligne repose sur un découpage chronologique sans fuite. Elle classe sur tout le catalogue et mesure les groupes froid et queue. Elle ajoute des ablations sur l'ordre, les masques et les graines. Les mesures hors précision suivent la latence p50, p95 et p99 sous 50 ms. Elles suivent aussi le rappel de l'index IVF, la popularité moyenne, ΔGAP, la couverture et R@20_tail.
