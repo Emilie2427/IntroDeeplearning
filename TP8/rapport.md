@@ -87,3 +87,59 @@ Niche (dGAP_N) : 2.8355 </br>
 Divers (dGAP_D) : 1.6637 </br>
 Blockbuster (dGAP_B) : 1.0338 </br>
 
+## Exercice 3
+
+![Résultat](3.png)
+
+### Question 1
+
+utilisateur = film (chaque utilisateur a le même vecteur que son film cible): 0.04915 </br>
+une perte proche de 0 signifie que le modèle donne une probabilité quasi égale à 1 au bon film. Comme le produit scalaire entre deux vecteurs identiques normalisés vaut 1, le score sur la diagonale vaut $1 / \tau = 10$, contre des valeurs proches de 0 ailleurs : la softmax place presque toute la probabilité sur la cible. </br>
+
+vecteurs indépendants (les utilisateurs et les films sont tirés au hasard indépendamment) : 6.93149 </br>
+la perte est légèrement moins bonne qu'un choix uniforme ($\ln(512) \approx 6.238$) </br>
+avec 511 négatifs aléatoires quelques négatifs ont un produit scalaire légèrement positif avec $u_b$. Comme on divise par $\tau = 0.1$ (multiplication par 10), ces petits écarts aléatoires deviennent grands : la softmax concentre donc sa probabilité sur ces quelques négatifs chanceux plutôt que sur le positif, ce qui fait monter la perte au-dessus de $\ln(B)$. </br>
+
+tous égaux (tous les utilisateurs et tous les films ont exactement le même vecteur ($e$)): 6.23833 </br>
+tous les scores sont égaux ($1/\tau = 10$). La softmax attribue donc exactement la même probabilité $1/512$ à chacun des 512 films du batch : la perte vaut $-\ln(1/512) = \ln(512) \approx 6.23832$. </br>
+
+un film deux fois (un batch de taille 2 où le même film (id = 7) apparaît sur les deux lignes, avec des vecteurs identiques.) : 0.0 </br>
+0.0 prouve que le masquage des faux négatifs fonctionne. Sans masquage (same & ~eye), la deuxième occurrence du film 7 aurait été comptée comme un négatif à égalité avec la cible, donnant une perte de $\ln(2) \approx 0.693$. Avec le masquage (-inf), il ne reste qu'un seul candidat valide (la diagonale), donc probabilité 1 et perte $-\ln(1) = 0$. </br>
+
+logQ uniforme (le même cas que utilisateur = film, mais en activant log_q avec une distribution uniforme): 0.04915 </br>
+on retrouve exactement la même perte qu'au test 1 (0.04915). La softmax est invariante par ajout/soustraction d'une constante sur tous les logits : une correction logQ uniforme ne change rien.
+
+### Question 2
+| Modèle / run | R@10 | NDCG@10 | HR@10_s100 | avg_pop | coverage | dGAP_N | dGAP_D | dGAP_B | Meilleure époque | Durée (min) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `pop` (ex2) | 0.0353 | 0.0173 | 0.4363 | 0.4163 | 0.0534 | 2.8355 | 1.6637 | 1.0338 | — | — |
+| `sm` | 0.0434 | 0.0204 | 0.5205 | 0.0493 | 0.9957 | -0.8794 | -0.7393 | -0.4652 | 5 | 0.41 |
+| `sm-logq` | 0.0790 | 0.0394 | 0.7008 | 0.1948 | 0.5626 | 0.1339 | 0.2549 | 0.2732 | 16 | 0.37 |
+| `sm-logq-feat` | 0.0823 | 0.0409 | 0.6944 | 0.1927 | 0.5820 | 0.1411 | 0.2396 | 0.2523 | 20 | 0.70 |
+| `sm-logq-t05` | 0.0775 | 0.0375 | 0.6656 | 0.1814 | 0.6603 | 0.0470 | 0.1658 | 0.1964 | 18 | 0.36 |
+
+![courbes](3_2.png)
+
+### Question 3
+Précision : R@10 passe de 0.0434 à 0.0790, NDCG@10 de 0.0204 à 0.0394, HR@10_s100 de 0.5205 à 0.7008. </br>
+
+Popularité : avg_pop passe de 0.0493 à 0.1948, coverage baisse de 0.9957 à 0.5626, dGAP_N passe de -0.8794 à 0.1339. </br>
+
+Les négatifs in-batch suivent la popularité. Sans correction, le modèle pénalise  es films populaires et recommande plus souvent la longue traîne. La soustraction de log Q(j) corrige ce biais et restaure un meilleur alignement avec les cibles réelles.
+
+### Question 4
+R@20_tail : 0.0570 pour sm-logq-feat contre 0.0533 pour sm-logq (+0.0037). </br>
+
+Les métadonnées (genres, année, sexe, âge, profession) permettent d'avoir un score pour les films rares ou les utilisateurs peu observés. </br>
+
+En moyenne les features aident :  R@10 passe de 0.0790 à 0.0823, NDCG@10 de 0.0394 à 0.0409, coverage de 0.5626 à 0.5820, au prix d'une durée doublée (0.70 min contre 0.37 min).
+
+### Question 5
+Concordance : 1.0000 donc des listes sont identiques à torch.topk (Recall@10 = 0.0790). </br>
+
+Latence : 1541.8 ms pour 6040 requêtes en lot (255.3 µs par requête) ; 0.287 ms pour une requête seule (4 fils). </br>
+
+Sur-sélection (k = 2323) : 10 voisins demandés plus 2313 films vus au maximum par utilisateur. Le filtrage coûte du temps de recherche, de la mémoire sur les candidats et de la bande passante. </br>
+
+Échelle : 3706 films tiennent en mémoire et en calcul exhaustif ; sur 10 000 000 d'articles, le produit scalaire exhaustif devient trop lent et trop coûteux en mémoire. </br>
+
