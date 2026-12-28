@@ -60,3 +60,29 @@ Non, ce n’est pas une fuite. À l’instant de prévision $t$, le contexte $[t
 
 Un tirage aléatoire crée une fuite temporelle : les fenêtres se chevauchent, donc l’entraînement contient des exemples voisins du test et le modèle interpole au lieu de prévoir le futur.
 
+## Exercice 3
+
+### Question 1
+
+| Modèle | Pli 1 MASE | Pli 1 CRPS | Pli 2 MASE | Pli 2 CRPS | Pli 3 MASE | Pli 3 CRPS |
+| --- | --- | --- | --- | --- | --- | --- |
+| naive | 3.057 | 0.2541 | 3.742 | 0.2803 | 3.419 | 0.2339 |
+| snaive168 | 1.101 | 0.0905 | 1.300 | 0.0784 | 1.163 | 0.0768 |
+| snaive24 | 0.919 | 0.0639 | 0.992 | 0.0590 | 1.265 | 0.0891 |
+
+La naïve $m = 24$ gagne sur les plis 1 et 2 car elle a la plus petite MASE et CRPS sur ces plis. La naïve $m = 168$ gagne sur le pli 3. La naïve $m = 24$ échoue les jours de transition, par exemple le lundi ou les jours fériés. La naïve $m = 168$ échoue quand la tendance ou la météo change d’une semaine à l’autre, ou lors d’un jour férié isolé.
+
+### Question 2
+
+La MASE de $m = 24$ n’est pas égale à 1 car le numérateur mesure l’erreur sur la fenêtre de test, alors que le dénominateur mesure l’erreur moyenne sur l’entraînement du pli. </br> 
+Une MASE de 0,8 signifie que l’erreur moyenne est inférieure de 20 % à celle de la référence d’entraînement.</br> 
+Le WQL ne pèse pas les clients de la même façon que la MASE : le WQL divise la somme des erreurs par la somme de $\vert{}y\vert{}$ et donne donc plus de poids aux gros clients, alors que la MASE moyenne un ratio par client.
+
+### Question 3
+
+La consommation suit un cycle journalier. On a répété la valeur de minuit pendant 24 heures et donc on a ignoré le creux de la nuit et les pics de journée. 
+
+### Question 4
+
+La couverture n’est pas égale à 80 %. Elle vaut 77,8 %, 82,1 % et 75,3 % pour snaive24, 73,0 %, 79,2 % et 76,5 % pour snaive168, et 76,6 %, 80,6 % et 70,7 % pour naive.
+La non-stationnarité entre validation et test, et la dépendance temporelle des résidus qui contredit l’échangeabilité.
