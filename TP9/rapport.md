@@ -33,3 +33,30 @@ Le 2013-03-31 à 1 h, la consommation chute à 0,19 fois la moyenne contre 0,62 
 ### Question 4
 Six clients ont plus de 10 % d’heures à zéro. 
 Ces zéros correspondent soit à des périodes d’arrêt prolongé ou de fermeture du site, soit à un compteur arrêté définitivement (par exemple un client dont la dernière mesure non nulle date de septembre 2012). Si la série d’entraînement d’un client était constante, l’erreur de la naïve saisonnière $\vert{}y_t - y_{t-m}\vert{}$ vaudrait 0 et le dénominateur de la MASE serait nul, ce qui rendrait la MASE infinie ou indéfinie (c’est pourquoi le code ajoute un terme $\epsilon = 10^{-3}$ au dénominateur).
+
+## Exercice 2
+
+### Question 1
+
+La série compte 26 304 heures et 321 clients, avec $L = 336$ et $H = 24$. Le pli 1 entraîne jusqu’au 2014-03-09 23:00 (19 176 h), valide jusqu’au 2014-04-06 23:00 et teste jusqu’au 2014-05-04 23:00, avec 8 988 fenêtres de validation et 8 988 de test (sha 079a44a0eed12fb4). Le pli 2 entraîne jusqu’au 2014-07-06 23:00 (22 032 h), valide jusqu’au 2014-08-03 23:00 et teste jusqu’au 2014-08-31 23:00, avec 8 988 fenêtres de validation et 8 988 de test (sha 7a9a691a76f9b503). Le pli 3 entraîne jusqu’au 2014-11-02 23:00 (24 888 h), valide jusqu’au 2014-11-30 23:00 et teste jusqu’au 2014-12-28 23:00, avec 8 988 fenêtres de validation et 8 988 de test (sha 50c49821067a0891). Tous les tests anti-fuite passent. L’empreinte est recopiée dans chaque fichier de prédictions pour que evaluate.py vérifie que les prédictions correspondent bien aux mêmes fenêtres de test.
+
+### Question 2
+
+#### Question a
+Une normalisation calculée sur toute la série ferait passer la moyenne, la variance et l’échelle future des clients dans l’entraînement. Par exemple, un client qui s’arrête ou ferme en cours de période verrait sa moyenne globale abaissée, et un client dont le niveau change verrait son écart-type modifié par le futur. 
+
+#### Question b 
+En production, cette normalisation globale est impossible car les mesures futures n’existent pas encore. 
+
+#### Question c 
+RevIN n’est pas une fuite car il calcule ses statistiques sur le contexte passé de chaque fenêtre. Il ne rend pas la normalisation par pli inutile, car l’entraînement, la dénormalisation finale et le calcul des cibles dépendent encore de l’échelle du pli. 
+Je m’attends à un écart faible entre dlinear-ref et dlinear-leakscaler, et plus net avec dlinear-leakwindows.
+
+### Question 3
+
+Non, ce n’est pas une fuite. À l’instant de prévision $t$, le contexte $[t-L, t)$ ne contient que des observations passées déjà connues. Seules les cibles $[t, t+H)$ doivent rester strictement dans le futur. 
+
+### Question 4
+
+Un tirage aléatoire crée une fuite temporelle : les fenêtres se chevauchent, donc l’entraînement contient des exemples voisins du test et le modèle interpole au lieu de prévoir le futur.
+
